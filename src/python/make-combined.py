@@ -1,16 +1,59 @@
-import os, time, re
+import os, re
 import subprocess
 import tempfile
 
+#Builds dist/ from the sources below. The version lives in version.txt beside this script
+#(just "1.3.0"); to release, edit that one line and rerun. Each build writes
+#  a-starry-sky.v<VERSION>.js / .min.js   the versioned bundle, readable and minified
+#  a-starry-sky.master.js / .master.min.js the same, under a stable name (overwritten)
+#and removes any older a-starry-sky.v*.js / .v*.min.js from dist/.
+#Path-anchored: runs from anywhere.
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIB_NAME = 'a-starry-sky'
+
+def read_version():
+    path = os.path.join(HERE, 'version.txt')
+    try:
+        with open(path, encoding='utf-8') as f:
+            version = f.read().strip()
+    except OSError:
+        raise SystemExit('version.txt not found beside make-combined.py (' + path + ')')
+    if version[:1] in ('v', 'V'):
+        version = version[1:]
+    if not re.match(r'^\d+\.\d+\.\d+$', version):
+        raise SystemExit('version.txt must hold major.minor.patch, e.g. 1.3.0 (got %r)' % version)
+    return version
+
+def publish(out_dir, lib, version, readable, minified=None):
+    #Writes lib.vX.js (+ .min.js when minified is given), overwrites lib.master.js (+ .min.js),
+    #then deletes every OTHER version's lib.v*.js / .v*.min.js. Deletion runs only after the
+    #writes succeed, so a failed build never leaves dist/ without a bundle.
+    os.makedirs(out_dir, exist_ok=True)
+    versioned = os.path.join(out_dir, '%s.v%s' % (lib, version))
+    master = os.path.join(out_dir, lib + '.master')
+    if isinstance(readable, str):
+        readable = readable.encode('utf-8')
+    outputs = [(versioned + '.js', readable), (master + '.js', readable)]
+    if minified is not None:
+        outputs += [(versioned + '.min.js', minified), (master + '.min.js', minified)]
+    for path, data in outputs:
+        with open(path, 'wb') as w:
+            w.write(data)
+        print('Wrote ' + path)
+    current = {os.path.basename(versioned + '.js'), os.path.basename(versioned + '.min.js')}
+    stale = re.compile(r'^%s\.v\d+\.\d+\.\d+(\.min)?\.js$' % re.escape(lib))
+    for name in sorted(os.listdir(out_dir)):
+        if stale.match(name) and name not in current:
+            os.remove(os.path.join(out_dir, name))
+            print('Removed old ' + name)
+
 def main():
-    #Useful constants, what we probably want to modify in order to write out the right file names
-    output_dir = '../../dist/'
-    relative_dir = output_dir + "a-starry-sky.v1.3.0.js"
-    file_dir = os.path.abspath(relative_dir)
-    minified_file_dir = os.path.abspath(output_dir + "a-starry-sky.v1.3.0.min.js")
+    version = read_version()
+    output_dir = os.path.join(HERE, '..', '..', 'dist')
 
     #Directy and ordered list of files to load
-    js_dir = '../js/'
+    js_dir = os.path.join(HERE, '..', 'js') + '/'
     js_fil_names = ['three_js_extensions/BufferGeometryUtils.js',\
     'three_js_extensions/Pass.js',\
     'three_js_extensions/CopyShader.js',\
@@ -85,11 +128,8 @@ def main():
             out_code = re.sub(regex, '', code_block)
             code_blocks = code_blocks + [out_code]
 
-    #Concatonate each of these files into the master files
-    combined_code = '\n'.join(code_blocks)
-    with open(file_dir, 'w') as w:
-        w.write(combined_code)
-        print ("Combined file written...")
+    #The readable bundle is every file concatenated as-is
+    readable_code = '\n'.join(code_blocks)
 
     #Remove comments from our GLSL code to further compress our code for the minified file
     shaderFil = code_blocks[1];
@@ -103,19 +143,25 @@ def main():
     combined_code = '\n'.join(code_blocks)
 
     #Write this into a temporary file for usage in the subprocess
-    temp_dir = os.path.abspath(output_dir)
-    with tempfile.NamedTemporaryFile(dir = temp_dir) as tmp:
+    uglified_js = None
+    with tempfile.NamedTemporaryFile(suffix='.js') as tmp:
         #Write our temporary file
         tmp.write(combined_code.encode(encoding='ASCII'))
-        tmp.seek(0)
+        tmp.flush()
 
         #Use that temporary file in our sub process
-        proc = subprocess.Popen(['terser', tmp.name], stdout=subprocess.PIPE)
-        (uglified_js, err) = proc.communicate()
-        if err == None:
-            with open(minified_file_dir, 'wb') as w:
-                w.write(uglified_js)
-                print ("Uglified file written...")
+        try:
+            proc = subprocess.Popen(['terser', tmp.name], stdout=subprocess.PIPE)
+            (out, err) = proc.communicate()
+            if proc.returncode == 0 and out:
+                uglified_js = out
+            else:
+                print('terser failed - skipped the .min.js files')
+        except FileNotFoundError:
+            print('terser not found (npm i -g terser) - skipped the .min.js files')
+
+    publish(os.path.abspath(output_dir), LIB_NAME, version, readable_code, uglified_js)
 
 #Run everything you see above
-main()
+if __name__ == '__main__':
+    main()
