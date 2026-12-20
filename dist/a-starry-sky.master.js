@@ -1360,17 +1360,20 @@ THREE.BufferGeometryUtils = {
 			this.nMips = 5;
 			let resx = Math.round( this.resolution.x / 2 );
 			let resy = Math.round( this.resolution.y / 2 );
-			this.renderTargetBright = new THREE.WebGLRenderTarget( resx, resy );
+			//Half float targets: the default 8-bit targets clamp our HDR sun/corona to 1.0
+			//before it is blurred, throwing away the energy that makes eclipse bloom.
+			const hdrTargetOptions = { type: THREE.HalfFloatType };
+			this.renderTargetBright = new THREE.WebGLRenderTarget( resx, resy, hdrTargetOptions );
 			this.renderTargetBright.texture.name = 'UnrealBloomPass.bright';
 			this.renderTargetBright.texture.generateMipmaps = false;
 
 			for ( let i = 0; i < this.nMips; i ++ ) {
 
-				const renderTargetHorizonal = new THREE.WebGLRenderTarget( resx, resy );
+				const renderTargetHorizonal = new THREE.WebGLRenderTarget( resx, resy, hdrTargetOptions );
 				renderTargetHorizonal.texture.name = 'UnrealBloomPass.h' + i;
 				renderTargetHorizonal.texture.generateMipmaps = false;
 				this.renderTargetsHorizontal.push( renderTargetHorizonal );
-				const renderTargetVertical = new THREE.WebGLRenderTarget( resx, resy );
+				const renderTargetVertical = new THREE.WebGLRenderTarget( resx, resy, hdrTargetOptions );
 				renderTargetVertical.texture.name = 'UnrealBloomPass.v' + i;
 				renderTargetVertical.texture.generateMipmaps = false;
 				this.renderTargetsVertical.push( renderTargetVertical );
@@ -1385,10 +1388,31 @@ THREE.BufferGeometryUtils = {
 			this.highPassUniforms = THREE.UniformsUtils.clone( highPassShader.uniforms );
 			this.highPassUniforms[ 'luminosityThreshold' ].value = threshold;
 			this.highPassUniforms[ 'smoothWidth' ].value = 0.02;
+			//Cap on the energy that can enter the blur. A near-total eclipse leaves a sliver of
+			//disc at ~90x the corona; blurring that with truncated separable kernels leaves a
+			//hazy axis-aligned cross and drowns the corona. Capping the brightest channel
+			//(hue preserved) keeps the disc bright but lets the corona read against it.
+			this.maxEnergy = 1.0e4;
+			this.highPassUniforms[ 'maxEnergy' ] = { value: this.maxEnergy };
 			this.materialHighPassFilter = new THREE.ShaderMaterial( {
 				uniforms: this.highPassUniforms,
 				vertexShader: highPassShader.vertexShader,
-				fragmentShader: highPassShader.fragmentShader,
+				fragmentShader: `uniform sampler2D tDiffuse;
+				uniform vec3 defaultColor;
+				uniform float defaultOpacity;
+				uniform float luminosityThreshold;
+				uniform float smoothWidth;
+				uniform float maxEnergy;
+				varying vec2 vUv;
+				void main() {
+					vec4 texel = texture2D( tDiffuse, vUv );
+					float v = dot( texel.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+					vec4 outputColor = vec4( defaultColor.rgb, defaultOpacity );
+					float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v );
+					float peak = max( texel.r, max( texel.g, texel.b ) );
+					texel.rgb *= min( 1.0, maxEnergy / max( peak, 1.0e-4 ) );
+					gl_FragColor = mix( outputColor, texel, alpha );
+				}`,
 				defines: {}
 			} ); // Gaussian Blur Materials
 
@@ -1416,8 +1440,8 @@ THREE.BufferGeometryUtils = {
 			this.compositeMaterial.uniforms[ 'bloomStrength' ].value = strength;
 			this.compositeMaterial.uniforms[ 'bloomRadius' ].value = 0.1;
 			this.compositeMaterial.needsUpdate = true;
-			const bloomFactors = [ 1.0, 0.8, 0.6, 0.4, 0.2 ];
-			this.compositeMaterial.uniforms[ 'bloomFactors' ].value = bloomFactors;
+			this.bloomFactors = [ 1.0, 0.8, 0.6, 0.4, 0.2 ];
+			this.compositeMaterial.uniforms[ 'bloomFactors' ].value = this.bloomFactors;
 			this.bloomTintColors = [ new THREE.Vector3( 1, 1, 1 ), new THREE.Vector3( 1.0, 0.98, 0.94 ), new THREE.Vector3( 1.0, 0.95, 0.88 ), new THREE.Vector3( 1.0, 0.92, 0.82 ), new THREE.Vector3( 1.0, 0.88, 0.75 ) ];
 			this.compositeMaterial.uniforms[ 'bloomTintColors' ].value = this.bloomTintColors; // copy material
 
@@ -1434,7 +1458,14 @@ THREE.BufferGeometryUtils = {
 				uniforms: this.copyUniforms,
 				vertexShader: copyShader.vertexShader,
 				fragmentShader: copyShader.fragmentShader,
-				blending: THREE.AdditiveBlending,
+				//Same as additive blending for colour, but leave the destination alpha alone:
+				//the sun pass carries the corona in alpha so it can skip the bloom.
+				blending: THREE.CustomBlending,
+				blendEquation: THREE.AddEquation,
+				blendSrc: THREE.SrcAlphaFactor,
+				blendDst: THREE.OneFactor,
+				blendSrcAlpha: THREE.ZeroFactor,
+				blendDstAlpha: THREE.OneFactor,
 				depthTest: false,
 				depthWrite: false,
 				transparent: true
@@ -1476,7 +1507,7 @@ THREE.BufferGeometryUtils = {
 
 				this.renderTargetsHorizontal[ i ].setSize( resx, resy );
 				this.renderTargetsVertical[ i ].setSize( resx, resy );
-				this.separableBlurMaterials[ i ].uniforms[ 'texSize' ].value = new THREE.Vector2( resx, resy );
+				this.separableBlurMaterials[ i ].uniforms[ 'texSize' ].value.set( resx, resy );
 				resx = Math.round( resx / 2 );
 				resy = Math.round( resy / 2 );
 
@@ -1485,6 +1516,9 @@ THREE.BufferGeometryUtils = {
 		}
 
 		render( renderer, writeBuffer, readBuffer, deltaTime, maskActive ) {
+
+			//Nothing to bloom (e.g. the body is well below the horizon): skip all of our draws.
+			if ( this.skipRender ) return;
 
 			if ( !this._floatBlendReady ) {
 
@@ -1513,6 +1547,10 @@ THREE.BufferGeometryUtils = {
 
 			this.highPassUniforms[ 'tDiffuse' ].value = readBuffer.texture;
 			this.highPassUniforms[ 'luminosityThreshold' ].value = this.threshold;
+			this.highPassUniforms[ 'maxEnergy' ].value = this.maxEnergy;
+			//Soft knee that scales with the threshold, so bloom fades in smoothly as the
+			//sun/moon crosses it instead of popping on.
+			this.highPassUniforms[ 'smoothWidth' ].value = Math.max( 0.02, 0.5 * this.threshold );
 			this.fsQuad.material = this.materialHighPassFilter;
 			renderer.setRenderTarget( this.renderTargetBright );
 			renderer.clear();
@@ -1542,6 +1580,7 @@ THREE.BufferGeometryUtils = {
 			this.compositeMaterial.uniforms[ 'bloomStrength' ].value = this.strength;
 			this.compositeMaterial.uniforms[ 'bloomRadius' ].value = this.radius;
 			this.compositeMaterial.uniforms[ 'bloomTintColors' ].value = this.bloomTintColors;
+			this.compositeMaterial.uniforms[ 'bloomFactors' ].value = this.bloomFactors;
 			renderer.setRenderTarget( this.renderTargetsHorizontal[ 0 ] );
 			renderer.clear();
 			this.fsQuad.render( renderer ); // Blend it additively over the input texture
@@ -1582,6 +1621,11 @@ THREE.BufferGeometryUtils = {
 					'texSize': {
 						value: new THREE.Vector2( 0.5, 0.5 )
 					},
+					//Normalized Gaussian weights, computed once here instead of calling
+					//exp() per tap per pixel in the shader.
+					'kernelWeights': {
+						value: BloomKernelWeights( kernelRadius, Math.max( 1.0, kernelRadius / 2.0 ) )
+					},
 					'direction': {
 						value: new THREE.Vector2( 0.5, 0.5 )
 					}
@@ -1596,26 +1640,19 @@ THREE.BufferGeometryUtils = {
 				uniform sampler2D colorTexture;
 				uniform vec2 texSize;
 				uniform vec2 direction;
+					uniform float kernelWeights[KERNEL_RADIUS];
 
-				float gaussianPdf(in float x, in float sigma) {
-					return 0.39894 * exp( -0.5 * x * x/( sigma * sigma))/sigma;
-				}
-				void main() {
-					vec2 invSize = 1.0 / texSize;
-					float fSigma = float(SIGMA);
-					float weightSum = gaussianPdf(0.0, fSigma);
-					vec3 diffuseSum = texture2D( colorTexture, vUv).rgb * weightSum;
-					for( int i = 1; i < KERNEL_RADIUS; i ++ ) {
-						float x = float(i);
-						float w = gaussianPdf(x, fSigma);
-						vec2 uvOffset = direction * invSize * x;
-						vec3 sample1 = texture2D( colorTexture, vUv + uvOffset).rgb;
-						vec3 sample2 = texture2D( colorTexture, vUv - uvOffset).rgb;
-						diffuseSum += (sample1 + sample2) * w;
-						weightSum += 2.0 * w;
-					}
-					gl_FragColor = vec4(diffuseSum/weightSum, 1.0);
-				}`
+					void main() {
+						vec2 invSize = 1.0 / texSize;
+						vec3 diffuseSum = texture2D( colorTexture, vUv).rgb * kernelWeights[0];
+						for( int i = 1; i < KERNEL_RADIUS; i ++ ) {
+							vec2 uvOffset = direction * invSize * float(i);
+							vec3 sample1 = texture2D( colorTexture, vUv + uvOffset).rgb;
+							vec3 sample2 = texture2D( colorTexture, vUv - uvOffset).rgb;
+							diffuseSum += (sample1 + sample2) * kernelWeights[i];
+						}
+						gl_FragColor = vec4(diffuseSum, 1.0);
+					}`
 			} );
 
 		}
@@ -1681,7 +1718,14 @@ THREE.BufferGeometryUtils = {
 				}
 
 				void main() {
-					gl_FragColor = bloomStrength * ( lerpBloomFactor(bloomFactors[0]) * vec4(bloomTintColors[0], 1.0) * texture2D(blurTexture1, vUv) +
+					//Normalize the mip weights so radius reshapes the bloom without changing
+						//its total energy. 3.0 matches the unnormalized sum at the default radius (0.4).
+						float weightSum = 0.0;
+						for(int i = 0; i < NUM_MIPS; ++i){
+							weightSum += lerpBloomFactor(bloomFactors[i]);
+						}
+						float energyNormalization = 3.0 / weightSum;
+						gl_FragColor = energyNormalization * bloomStrength * ( lerpBloomFactor(bloomFactors[0]) * vec4(bloomTintColors[0], 1.0) * texture2D(blurTexture1, vUv) +
 						lerpBloomFactor(bloomFactors[1]) * vec4(bloomTintColors[1], 1.0) * texture2D(blurTexture2, vUv) +
 						lerpBloomFactor(bloomFactors[2]) * vec4(bloomTintColors[2], 1.0) * texture2D(blurTexture3, vUv) +
 						lerpBloomFactor(bloomFactors[3]) * vec4(bloomTintColors[3], 1.0) * texture2D(blurTexture4, vUv) +
@@ -1690,6 +1734,23 @@ THREE.BufferGeometryUtils = {
 			} );
 
 		}
+
+	}
+
+	//Weights w[0..radius-1] such that w[0] + 2 * sum(w[1..]) = 1.
+	function BloomKernelWeights( kernelRadius, sigma ) {
+
+		const weights = [];
+		let sum = 0;
+		for ( let i = 0; i < kernelRadius; i ++ ) {
+
+			const w = Math.exp( - 0.5 * i * i / ( sigma * sigma ) );
+			weights.push( w );
+			sum += i === 0 ? w : 2 * w;
+
+		}
+
+		return weights.map( w => w / sum );
 
 	}
 
@@ -2113,13 +2174,16 @@ StarrySky = {
   LUTlibraries: {},
   Materials: {
     Atmosphere: {},
+    Aurora: {},
     Autoexposure: {},
     Clouds: {},
     Fog: {},
+    Halos: {},
     Moon: {},
     Postprocessing: {},
     Stars: {},
-    Sun: {}
+    Sun: {},
+    WorldLighting: {}
   },
   Renderers: {},
   Methods: {
@@ -2148,6 +2212,183 @@ StarrySky = {
     }
   }
 };
+
+//Collapses a family of same-shape textures into a single sampler2DArray, so that
+//N texture units become 1. WebGL2 only guarantees MAX_TEXTURE_IMAGE_UNITS >= 16 and
+//our moon pass was asking for 19, which does not link at all on such a device -- there
+//is no degraded path, the program simply fails.
+//
+//Every family is built the same way: render each member into one layer of a
+//WebGLArrayRenderTarget. We deliberately avoid composing arrays on the CPU through a
+//2D canvas, because getImageData round-trips through premultiplied alpha and the lunar
+//diffuse map's alpha channel is the moon's occlusion mask. A GPU blit is exact, and it
+//is the same code path a render-target family (our star data LUTs) needs anyway.
+//
+//Layers may be smaller than the array. A smaller member is rendered at its native size
+//into the bottom-left corner of its layer via the viewport, so the member's own shader
+//keeps seeing the resolution it was written for. Consumers must then read the array with
+//texelFetch and integer indices rather than normalized UVs, since the unused remainder of
+//the layer would otherwise be inside the [0, 1] range.
+StarrySky.TextureArrayBuilder = (function(){
+  //One quad, one camera, one scene, shared by every build. THREE.Camera has identity
+  //matrices, so the vertex shader below can write clip space directly.
+  let scene = null;
+  let camera = null;
+  let mesh = null;
+  let copyMaterial = null;
+
+  const vertexShader = [
+    'void main(){',
+    '  gl_Position = vec4(position, 1.0);',
+    '}'
+  ].join('\n');
+
+  //A 1:1 blit. The source is bound with NearestFilter by the caller, so each destination
+  //texel takes exactly one source texel and an 8 bit source round-trips byte-exact
+  //through an 8 bit destination.
+  const copyFragmentShader = [
+    'precision highp float;',
+    'uniform sampler2D sourceTexture;',
+    'void main(){',
+    '  gl_FragColor = texture(sourceTexture, gl_FragCoord.xy / resolution.xy);',
+    '}'
+  ].join('\n');
+
+  const lazyInitialize = function(){
+    if(scene !== null){
+      return;
+    }
+    scene = new THREE.Scene();
+    camera = new THREE.Camera();
+    mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), null);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+
+    copyMaterial = new THREE.ShaderMaterial({
+      uniforms: {sourceTexture: {value: null}},
+      vertexShader: vertexShader,
+      fragmentShader: copyFragmentShader,
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false
+    });
+  };
+
+  return {
+    vertexShader: vertexShader,
+
+    //Materials handed to renderLayer must use this vertex shader and must read their
+    //destination size from the `resolution` define, exactly as the GPGPU bakes do.
+    createMaterial: function(fragmentShader, uniforms){
+      lazyInitialize();
+      return new THREE.ShaderMaterial({
+        uniforms: uniforms === undefined ? {} : uniforms,
+        vertexShader: vertexShader,
+        fragmentShader: fragmentShader,
+        blending: THREE.NoBlending,
+        depthTest: false,
+        depthWrite: false
+      });
+    },
+
+    build: function(options){
+      const renderTarget = new THREE.WebGLArrayRenderTarget(options.width, options.height, options.layers, {
+        wrapS: options.wrapS === undefined ? THREE.ClampToEdgeWrapping : options.wrapS,
+        wrapT: options.wrapT === undefined ? THREE.ClampToEdgeWrapping : options.wrapT,
+        minFilter: options.minFilter === undefined ? THREE.NearestFilter : options.minFilter,
+        magFilter: options.magFilter === undefined ? THREE.NearestFilter : options.magFilter,
+        format: options.format === undefined ? THREE.RGBAFormat : options.format,
+        type: options.type === undefined ? THREE.UnsignedByteType : options.type,
+        colorSpace: options.colorSpace === undefined ? THREE.LinearSRGBColorSpace : options.colorSpace,
+        anisotropy: options.anisotropy === undefined ? 1 : options.anisotropy,
+        generateMipmaps: options.generateMipmaps === true,
+        stencilBuffer: false,
+        depthBuffer: false
+      });
+
+      //Older and newer three builds disagree about whether generateMipmaps survives the
+      //options object, and it has to be true before the first setRenderTarget or the
+      //texture gets allocated with a single mip level.
+      renderTarget.texture.generateMipmaps = options.generateMipmaps === true;
+      renderTarget.texture.anisotropy = options.anisotropy === undefined ? 1 : options.anisotropy;
+
+      return renderTarget;
+    },
+
+    //Draws one member into `layerIndex`. `width` and `height` default to the full layer;
+    //pass smaller values for a member that only occupies a corner of it.
+    renderLayer: function(renderer, arrayRenderTarget, layerIndex, material, width, height){
+      lazyInitialize();
+
+      const layerWidth = width === undefined ? arrayRenderTarget.width : width;
+      const layerHeight = height === undefined ? arrayRenderTarget.height : height;
+
+      //The member's shader reads its own size from `resolution`, so it has to describe the
+      //viewport we are about to set, not the array. A define only reaches the program
+      //through a recompile, so one material shared across differently sized layers has to
+      //ask for one -- but only when the value actually moved.
+      if(material.defines === undefined){
+        material.defines = {};
+      }
+      const resolutionDefine = 'vec2( ' + layerWidth.toFixed(1) + ', ' + layerHeight.toFixed(1) + ' )';
+      if(material.defines.resolution !== resolutionDefine){
+        material.defines.resolution = resolutionDefine;
+        material.needsUpdate = true;
+      }
+
+      const previousRenderTarget = renderer.getRenderTarget();
+      const previousActiveCubeFace = renderer.getActiveCubeFace();
+      const previousActiveMipmapLevel = renderer.getActiveMipmapLevel();
+      const previousAutoClear = renderer.autoClear;
+      const previousXrEnabled = renderer.xr.enabled;
+      const previousShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+
+      renderer.xr.enabled = false;
+      renderer.shadowMap.autoUpdate = false;
+      //Nothing outside the viewport is ever read, and clearing would only cost us a
+      //full-layer wipe per member.
+      renderer.autoClear = false;
+
+      mesh.material = material;
+      //The viewport rides on the render target, NOT on renderer.setViewport. A bound
+      //target takes its viewport from renderTarget.viewport, and that path is not scaled
+      //by the device pixel ratio -- setViewport is, so on a retina display it would blow a
+      //32x32 member up to 64x64. Binding the target also restores the scissor state from
+      //the target itself, so a scissor rect A-Frame left behind cannot clip the blit.
+      arrayRenderTarget.viewport.set(0, 0, layerWidth, layerHeight);
+      renderer.setRenderTarget(arrayRenderTarget, layerIndex);
+      renderer.render(scene, camera);
+
+      //Hand the quad back a real material: a null one would throw if anything else ever
+      //walked this scene.
+      mesh.material = copyMaterial;
+      renderer.autoClear = previousAutoClear;
+      renderer.xr.enabled = previousXrEnabled;
+      renderer.shadowMap.autoUpdate = previousShadowAutoUpdate;
+      renderer.setRenderTarget(previousRenderTarget, previousActiveCubeFace, previousActiveMipmapLevel);
+    },
+
+    //Convenience wrapper for an image-backed family: blit each loaded texture into its
+    //own layer. The sources are left untouched, so the caller can dispose them.
+    copyTextureToLayer: function(renderer, arrayRenderTarget, layerIndex, sourceTexture, width, height){
+      lazyInitialize();
+      copyMaterial.uniforms.sourceTexture.value = sourceTexture;
+      this.renderLayer(renderer, arrayRenderTarget, layerIndex, copyMaterial, width, height);
+      copyMaterial.uniforms.sourceTexture.value = null;
+    },
+
+    //Call after the last layer is written, and use the texture it hands back.
+    //
+    //Mipmaps need no help from us: three ends every render() by calling
+    //updateRenderTargetMipmap on the bound target, and that resolves its texture target
+    //through getTargetType, which answers TEXTURE_2D_ARRAY for an array render target.
+    //So each layer render regenerates the whole chain from every layer's level zero, and
+    //the pass that follows the last layer is the one that ends up on screen.
+    finalize: function(renderer, arrayRenderTarget){
+      return arrayRenderTarget.texture;
+    }
+  };
+})();
 
 //This is not your usual file, instead it is a kind of fragment file that contains
 //a partial glsl fragment file with functions that are used in multiple locations
@@ -2402,8 +2643,10 @@ StarrySky.Materials.Atmosphere.atmosphereFunctions = {
     '}',
 
     '//Converts radius (r + R_e) to a y value between 0 and 1',
+    '//Clamped at zero: a radius at ground level can round a hair below the Earth, and the',
+    '//square root of a negative number is a NaN texture coordinate.',
     'float parameterizationOfHeightToY(float r){',
-      'return sqrt((r * r - RADIUS_OF_EARTH_SQUARED) / RADIUS_ATM_SQUARED_MINUS_RADIUS_EARTH_SQUARED);',
+      'return sqrt(max(r * r - RADIUS_OF_EARTH_SQUARED, 0.0) / RADIUS_ATM_SQUARED_MINUS_RADIUS_EARTH_SQUARED);',
     '}',
 
     '//2D-3D texture conversion methods',
@@ -2500,7 +2743,13 @@ StarrySky.Materials.Atmosphere.transmittanceMaterial = {
 
     'void main(){',
       'vec2 uv = gl_FragCoord.xy / resolution.xy;',
-      'float r = inverseParameterizationOfYToRPlusRe(uv.y);',
+      '//Held a metre off the ground. The bottom row of texels is less than a millimetre',
+      '//up, which float32 rounds to exactly the radius of the Earth, and from there',
+      '//intersectsSphere reports that every ray hits the ground -- the whole row came',
+      '//out black. Anything looked up at ground level (the observer, in the cloud march)',
+      '//then blended halfway to zero: clouds lost half their light and the fog in front',
+      '//of them was only half subtracted, which washed out every distant cloud.',
+      'float r = max(inverseParameterizationOfYToRPlusRe(uv.y), RADIUS_OF_EARTH + 0.001);',
       'float h = r - RADIUS_OF_EARTH;',
       'vec2 pA = vec2(0.0, r);',
       'vec2 p = pA;',
@@ -2958,7 +3207,7 @@ StarrySky.Materials.Atmosphere.kthInscatteringMaterial = {
 
 StarrySky.Materials.Atmosphere.atmosphereShader = {
   uniforms: function(isSunShader = false, isMoonShader = false, isMeteringShader = false,
-  auroraEnabled = false, cloudsEnabled = false){
+  auroraEnabled = false, cloudsEnabled = false, milkyWayEnabled = false, halosEnabled = false){
     let uniforms = {
       uTime: {value: 0.0},
       localSiderealTime: {value: 0.0},
@@ -2977,37 +3226,15 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       cameraHeight: {value: 0.0}
     }
 
+    //Clouds are marched by CloudRenderer into a direction indexed map; every sky
+    //pass just samples it.
     if(cloudsEnabled && !isMeteringShader){
-      uniforms.cloudLUTs = {value: new THREE.Data3DTexture()};
-      uniforms.ambientLightPY = {value: new THREE.Vector3(0, 181, 226)};
-      uniforms.cloudCoverage = {value: 0.5};
-      uniforms.cloudVelocity = {value: new THREE.Vector2(0.0, 0.0)};
-      uniforms.cloudStartHeight = {value: 1000.0};
-      uniforms.cloudEndHeight = {value: 2500.0};
-      uniforms.numberOfCloudMarchSteps = {value: 64.0};
-      uniforms.cloudFadeOutStartPercent = {value: 0.9};
-      uniforms.cloudFadeInEndPercent = {value: 0.05};
-      uniforms.cloudTime = {value: 0.0};
-      uniforms.cloudCutoffDistance = {value: 40000.0};
+      uniforms.cloudMap = {value: null};
     }
 
+    //The aurora is marched by AuroraRenderer into a direction indexed map too.
     if(auroraEnabled){
-      uniforms.auroraSampler = {value: null};
-
-      uniforms.nitrogenColor = {value: new THREE.Vector3()};
-      uniforms.nitrogenCutOff = {value: null};
-      uniforms.nitrogenIntensity = {value: null};
-
-      uniforms.molecularOxygenColor = {value: new THREE.Vector3()};
-      uniforms.molecularOxygenCutOff = {value: null};
-      uniforms.molecularOxygenIntensity = {value: null};
-
-      uniforms.atomicOxygenColor = {value: new THREE.Vector3()};
-      uniforms.atomicOxygenCutOff = {value: null};
-      uniforms.atomicOxygenIntensity = {value: null};
-
-      uniforms.numberOfAuroraRaymarchingSteps = {value: null};
-      uniforms.auroraCutoffDistance = {value: null};
+      uniforms.auroraMap = {value: null};
     }
 
     //Pass our specific uniforms in here.
@@ -3017,7 +3244,6 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       uniforms.moonRadius = {value: 1.0};
       uniforms.worldMatrix = {value: new THREE.Matrix4()};
       uniforms.solarEclipseMap = {value: null};
-      uniforms.moonDiffuseMap = {value: null};
       uniforms.cameraPosition = {value: new THREE.Vector3()};
     }
     else if(isMoonShader){
@@ -3029,21 +3255,15 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       uniforms.worldMatrix = {value: new THREE.Matrix4()};
       uniforms.sunLightDirection = {value: new THREE.Vector3()};
       uniforms.earthsShadowPosition = {value: new THREE.Vector3()};
-      uniforms.moonDiffuseMap = {value: null};
-      uniforms.moonNormalMap = {value: null};
-      uniforms.moonRoughnessMap = {value: null};
-      uniforms.moonApertureSizeMap = {value: null};
-      uniforms.moonApertureOrientationMap = {value: null};
+      uniforms.moonMaps = {value: null};
       uniforms.cameraPosition = {value: new THREE.Vector3()};
       uniforms.earthshineIntensity = {value: 0.0};
       uniforms.eclipseShadowLUT = {value: null};
     }
 
-    if(!isSunShader){
+    if(!isSunShader && !isMeteringShader){
       uniforms.starHashCubemap = {value: null};
-      uniforms.dimStarData = {value: null};
-      uniforms.medStarData = {value: null};
-      uniforms.brightStarData = {value: null};
+      uniforms.starData = {value: null};
       uniforms.starColorMap = {value: null};
 
       uniforms.mercuryPosition = {value: new THREE.Vector3()};
@@ -3066,6 +3286,20 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
     if(isMeteringShader){
       uniforms.sunLuminosity = {value: 20.0};
       uniforms.moonLuminosity = {value: 1.4};
+    }
+
+    if(milkyWayEnabled && !isMeteringShader){
+      uniforms.milkyWayEmissionMap = {value: null};
+      uniforms.milkyWayAbsorptionMap = {value: null};
+      uniforms.milkyWayIntensity = {value: 0.7};
+    }
+    //The sky dome and the sun and moon quads all draw halos: the quads re-render the sky
+    //and would paint a halo-less patch over the halo behind them. The metering pass is
+    //measuring the sky, not decorating it.
+    if(halosEnabled && !isMeteringShader){
+      uniforms.haloMaps = {value: null};
+      uniforms.sunHaloGains = {value: new THREE.Vector3()};
+      uniforms.moonHaloGains = {value: new THREE.Vector3()};
     }
 
     return uniforms;
@@ -3120,9 +3354,19 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
   ].join('\n'),
   fragmentShader: function(mieG, textureWidth, textureHeight, packingWidth,
   packingHeight, atmosphereFunctions, sunCode = false, moonCode = false,
-  meteringCode = false, auroraEnabled = false, cloudsEnabled = false){
+  meteringCode = false, auroraEnabled = false, cloudsEnabled = false,
+  milkyWayEnabled = false, haloAtlas = false){
+    //haloAtlas is the atlas layout from SkyHalos.js when halos are on for this pass, else
+    //false. Every pass but the metering one draws them.
+    const halosEnabled = haloAtlas !== false && meteringCode === false;
     let originalGLSL = [
     'precision highp sampler3D;',
+    '//Both of our texture arrays carry data rather than color. The star LUT holds decoded',
+    "//galactic coordinates reaching +/-17000, where a half float's spacing is 16, and the moon",
+    "//maps feed a normal and two aperture terms. three declares samplers at the renderer's own",
+    '//precision, which is highp unless the context asked for less, so this is belt and braces',
+    '//-- but a mediump array sampler would quietly wreck both and look merely a little wrong.',
+    'precision highp sampler2DArray;',
 
     'varying vec3 vWorldPosition;',
     'varying vec3 vLocalPosition;',
@@ -3144,42 +3388,42 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
 
     '//If clouds enabled',
     '#if($cloudsEnabled && !$isMeteringPass)',
-      'uniform sampler3D cloudLUTs;',
-      'uniform float cloudCoverage;',
-      'uniform vec2 cloudVelocity;',
-      'uniform float cloudStartHeight;',
-      'uniform float cloudEndHeight;',
-      'uniform float numberOfCloudMarchSteps;',
-      'uniform float cloudFadeOutStartPercent;',
-      'uniform float cloudFadeInEndPercent;',
-      'uniform float cloudTime;',
-      'uniform float cloudCutoffDistance;',
-      'uniform vec3 ambientLightPY;',
+      'uniform sampler2D cloudMap;',
     '#endif',
 
     'uniform sampler2D blueNoiseTexture;',
 
     '#if($auroraEnabled)',
-      'uniform float numberOfAuroraRaymarchingSteps;',
-      'uniform vec3 nitrogenColor;',
-      'uniform float nitrogenCutOff;',
-      'uniform float nitrogenIntensity;',
-      'uniform vec3 molecularOxygenColor;',
-      'uniform float molecularOxygenCutOff;',
-      'uniform float molecularOxygenIntensity;',
-      'uniform vec3 atomicOxygenColor;',
-      'uniform float atomicOxygenCutOff;',
-      'uniform float atomicOxygenIntensity;',
-      'uniform float auroraCutoffDistance;',
-      'uniform sampler2D auroraSampler;',
+      'uniform sampler2D auroraMap;',
+    '#endif',
+
+    '//The halos are drawn by the sky dome and by the sun and moon quads, which re-render the',
+    '//sky and would otherwise paint a halo-less patch over the halo behind them.',
+    '#if($halosEnabled)',
+      '//One sampler2DArray for the whole halo family, so 25 layers cost a single texture unit.',
+      'uniform sampler2DArray haloMaps;',
+      '//Strength of the (random, plate, column) crystal populations, with the overall halo',
+      '//intensity, the ice cloud amount and the brightness scale already folded in.',
+      'uniform vec3 sunHaloGains;',
+      'uniform vec3 moonHaloGains;',
     '#endif',
 
     '#if(!$isSunPass && !$isMeteringPass)',
       'uniform samplerCube starHashCubemap;',
-      'uniform sampler2D dimStarData;',
-      'uniform sampler2D medStarData;',
-      'uniform sampler2D brightStarData;',
+      '//The three star tiers differ only in size, so they ride in one array. Their layers are',
+      '//sized to the largest tier and the smaller two occupy a corner, which is why every read',
+      '//below is a texelFetch on integer star indices rather than a normalized UV.',
+      'uniform sampler2DArray starData;',
+      'const int DIM_STAR_LAYER = 0;',
+      'const int MED_STAR_LAYER = 1;',
+      'const int BRIGHT_STAR_LAYER = 2;',
       'uniform sampler2D starColorMap;',
+
+      '#if($milkyWayEnabled)',
+        'uniform sampler2D milkyWayEmissionMap;',
+        'uniform sampler2D milkyWayAbsorptionMap;',
+        'uniform float milkyWayIntensity;',
+      '#endif',
 
       'uniform vec3 mercuryPosition;',
       'uniform vec3 venusPosition;',
@@ -3208,7 +3452,6 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
     '#if($isSunPass)',
       'uniform float sunAngularDiameterCos;',
       'uniform float moonRadius;',
-      'uniform sampler2D moonDiffuseMap;',
       'uniform sampler2D solarEclipseMap;',
       'varying vec2 vUv;',
       'const float sunDiskIntensity = 30.0;',
@@ -3228,11 +3471,15 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       'uniform float distanceToEarthsShadowSquared;',
       'uniform float oneOverNormalizedLunarDiameter;',
       'uniform vec3 earthsShadowPosition;',
-      'uniform sampler2D moonDiffuseMap;',
-      'uniform sampler2D moonNormalMap;',
-      'uniform sampler2D moonRoughnessMap;',
-      'uniform sampler2D moonApertureSizeMap;',
-      'uniform sampler2D moonApertureOrientationMap;',
+      '//Diffuse, normal, roughness, aperture size and aperture orientation are all 512x512,',
+      '//share their filtering, and are read at the same UV, so they are one array. Layer order',
+      '//is set by AssetManager.buildMoonTextureArray and must match it.',
+      'uniform sampler2DArray moonMaps;',
+      'const int MOON_DIFFUSE_LAYER = 0;',
+      'const int MOON_NORMAL_LAYER = 1;',
+      'const int MOON_ROUGHNESS_LAYER = 2;',
+      'const int MOON_APERTURE_SIZE_LAYER = 3;',
+      'const int MOON_APERTURE_ORIENTATION_LAYER = 4;',
       'uniform float earthshineIntensity;',
       'uniform sampler2D eclipseShadowLUT;',
       'varying vec2 vUv;',
@@ -3252,6 +3499,44 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
     '$atmosphericFunctions',
 
     '#if(!$isSunPass)',
+    '//Star washout constants. They live here rather than with the rest of the star',
+    '//settings below because the METERING pass reads them too (main(), the',
+    '//#if(!$isSunPass) blocks), and it does not compile the stars-only block.',
+
+    '//Extra washout applied on top of the legacy curve below, in magnitudes of',
+    '//limiting stellar magnitude lost per magnitude the sky background brightens.',
+    '//',
+    '//This only ever ADDS to the original behaviour -- see the max() at the call',
+    '//site -- so it is safe to turn. Roughly what it buys in a moonlit sky, over',
+    '//and above what the old curve already did:',
+    '//    0.0  legacy behaviour exactly     0.7  about +0.5 to +0.9 magnitudes',
+    '//    1.0  about +1.5                   1.3  about +3, which is far too much',
+    '//',
+    '//1.3 was tried and wiped the sky clean: being linear in sky magnitude it',
+    '//overtook the legacy curve all the way up to a sky luminance of 0.97, so it',
+    '//applied everywhere across night and twilight rather than only where the old',
+    '//curve was too gentle. It also stacks with starsExposure, which the state',
+    '//engine has already reduced for a bright sky, so the two double up.',
+    'const float starSkyWashoutRate = 0.7;',
+
+    '//Value of sunHorizonFade below which the sky is dark enough to let stars',
+    '//through untouched. 0.8 corresponds to a solar altitude of about -3.5',
+    '//degrees.',
+    '//',
+    '//Stars have to be pushed out of the daytime sky explicitly. The',
+    '//sky-brightness washout gets a midday sky down to a few tenths of a percent',
+    '//contrast, which sounds like plenty, but the eye picks a point discontinuity',
+    '//out of a smooth gradient at far lower contrast than that -- so a handful of',
+    '//the brightest were surviving into full daylight as faint specks.',
+    '//',
+    '//sunHorizonFade is clamp(3.24 * sin(solar altitude) + 1, 0, 1): it pins at',
+    '//1.0 for every sun-above-horizon position and falls to 0 at -18 degrees.',
+    '//Keying off the very top of that range keeps this surgical. It engages only',
+    '//in the last few degrees before sunrise and after sunset and is fully out of',
+    '//the way below that, leaving the rest of twilight to the washout, which is',
+    '//driven by real sky luminance and already behaves correctly there.',
+    'const float starDaylightCutoffFade = 0.8;',
+
     '//From http://byteblacksmith.com/improvements-to-the-canonical-one-liner-glsl-rand-for-opengl-es-2-0/',
     'float rand(float x){',
       'float a = 12.9898;',
@@ -3295,11 +3580,86 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       '}',
 
       'const float twinkleDust = 0.0010;',
-      'float twinkleFactor(vec3 starposition, float atmosphericDistance, float starBrightness){',
+
+      '//Fractional swing of the scintillation for the faintest stars AT THE ZENITH,',
+      '//where the air is thinnest and twinkling is weakest. 0.25 lets such a star',
+      '//range roughly 0.75x to 1.25x its mean flux straight overhead, rising with',
+      '//airmass to near +/-90% on the horizon. This is the dial for how hard the',
+      '//stars twinkle.',
+      '//',
+      '//It is deliberately keyed to the zenith rather than the horizon. The obvious',
+      '//alternative -- scaling by (1 - atmosphericDistance), the slant path as a',
+      '//fraction of the HORIZON path -- silently kills the effect, because that',
+      '//fraction is only 0.079 straight up for the default 80 km atmosphere over a',
+      '//6366.7 km earth. It reaches 1.0 solely in the last degree or so above the',
+      '//horizon, so a depth sized against it leaves the entire rest of the sky',
+      '//twinkling at about 4%, which reads as no twinkling at all.',
+      'const float starScintillationDepth = 0.25;',
+
+      '//Overall star brightness. This knob used to be hidden inside twinkleFactor,',
+      '//which quietly multiplied every star by between 1.2x and 5x depending on its',
+      '//magnitude and how low it sat. Now that the scintillation is centred on 1.0',
+      '//and no longer smuggles in gain, the level lives here where it can actually',
+      '//be reasoned about. 1.0 is the honest value; raise it if the field reads too',
+      '//dim now that the free brightness is gone.',
+      'const float starBrightnessGain = 1.0;',
+
+      "//Exponent on the star's point-spread function, kept separate from the",
+      '//magnitude compression below.',
+      '//',
+      '//The two used to share a single sqrt, which was doing two unrelated jobs at',
+      '//once. Compressing the magnitude scale it does about right. Widening the',
+      '//profile it does far too much: sqrt of a gaussian is a gaussian sqrt(2)',
+      "//wider, and sqrt of the Airy function's r^-3 tail is r^-1.5, which at the",
+      '//r=10 cutoff leaves 27x more halo than the profile actually has. That halo,',
+      '//not the core, is what reads as a fuzzy dot -- and there are 8192 dim stars',
+      '//carrying one each.',
+      '//',
+      '//Measured radius at 5% of peak, where one screen pixel is about 1.92 r-units',
+      '//at a 70 degree field of view:',
+      '//    0.5 (the old sqrt) 4.2 px    0.7  2.5 px    1.0 (true Airy) 1.8 px',
+      '//The 50% radius barely moves (1.2 px -> 0.9 px) because the core is',
+      '//sub-pixel either way, so raising this tightens the halo without costing the',
+      '//star its visible centre. 1.0 is physically honest but leaves the core small',
+      '//enough to alias, so 0.7 is the compromise.',
+      'const float starProfileSharpness = 0.7;',
+
+      '//brownianNoise sums five octaves at gain 0.2, so for a unit initial amplitude',
+      '//it spans [0, 1.2496]. Feeding it the reciprocal normalizes the result to',
+      '//[0, 1] so it can be centred cleanly below.',
+      'const float oneOverBrownianNoiseSum = 0.8002561;',
+
+      '//Atmospheric scintillation.',
+      '//',
+      '//The noise is centred on zero so a star spends as much time below its mean',
+      '//flux as above it. That centring is the whole correction here: brownianNoise',
+      '//sums strictly non-negative octaves, so the previous form could only ever',
+      '//*brighten* a star. Sampled over a minute of playback it never once dipped',
+      '//below 1.0, and averaged 1.2x at the zenith, 2.0x mid-sky and 3.0x at the',
+      '//horizon -- which is most of the reason the faint stars read too bright.',
+      '//',
+      '//The 6 Hz base octave is deliberately left alone. Atmospheric turbulence',
+      '//rolls off at a characteristic Greenwood frequency near 7 Hz rather than',
+      '//being white noise, and value noise with smoothstep interpolation at 6 Hz is',
+      '//already precisely that "frozen flow" model: quantize time into coherence',
+      '//cells and ease between them. The slower octaves beneath it supply the',
+      '//low-frequency drift real seeing has.',
+      '//',
+      '//relativeAirmass is the slant path through the atmosphere divided by the',
+      '//vertical one: 1.0 at the zenith, about 12.7 at the horizon. magnitudeDepth',
+      '//carries the per-star half of the modulation.',
+      'float twinkleFactor(vec3 starposition, float relativeAirmass, float magnitudeDepth){',
         'float randSeed = uTime * twinkleDust + (starposition.x + starposition.y + starposition.z) * 10000.0;',
 
         '//lacunarity, gain, initialAmplitude, initialFrequency',
-        'return 1.0 + (1.0 - atmosphericDistance) * brownianNoise(0.5, 0.2, starBrightness, 6.0, randSeed);',
+        'float centeredNoise = 2.0 * brownianNoise(0.5, 0.2, oneOverBrownianNoiseSum, 6.0, randSeed) - 1.0;',
+
+        '//Scintillation deepens with airmass but saturates rather than growing',
+        '//linearly, so the square root: a 12.7x airmass buys 3.6x the swing, not',
+        '//12.7x, which would have the horizon blinking stars fully out.',
+        'float depth = clamp(starScintillationDepth * sqrt(relativeAirmass) * magnitudeDepth, 0.0, 0.95);',
+
+        'return max(1.0 + depth * centeredNoise, 0.0);',
       '}',
 
       'float colorTwinkleFactor(vec3 starposition){',
@@ -3342,10 +3702,10 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         'return starColor;',
       '}',
 
-      'vec3 drawStarLight(vec4 starData, vec3 galacticSphericalPosition, vec3 skyPosition, float starAndSkyExposureReduction){',
+      'vec3 drawStarLight(vec4 starDatum, vec3 galacticSphericalPosition, vec3 skyPosition, float starAndSkyExposureReduction){',
         '//I hid the temperature inside of the magnitude of the stars equitorial position, as the position vector must be normalized.',
-        'float temperature = sqrt(dot(starData.xyz, starData.xyz));',
-        'vec3 normalizedStarPosition = starData.xyz / temperature;',
+        'float temperature = sqrt(dot(starDatum.xyz, starDatum.xyz));',
+        'vec3 normalizedStarPosition = starDatum.xyz / temperature;',
 
         "//Early out if we're too far away",
         'float approximateDistanceOnSphereStar = distance(galacticSphericalPosition, normalizedStarPosition) * 1700.0;',
@@ -3356,17 +3716,40 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         '//Get the distance the light ray travels',
         'vec2 skyIntersectionPoint = intersectRaySphere(vec2(0.0, RADIUS_OF_EARTH), normalize(vec2(length(vec2(skyPosition.xz)), skyPosition.y)));',
         'vec2 normalizationIntersectionPoint = intersectRaySphere(vec2(0.0, RADIUS_OF_EARTH), vec2(1.0, 0.0));',
-        'float distanceToEdgeOfSky = clamp((1.0 - distance(vec2(0.0, RADIUS_OF_EARTH), skyIntersectionPoint) / distance(vec2(0.0, RADIUS_OF_EARTH), normalizationIntersectionPoint)), 0.0, 1.0);',
+        'float slantPathToEdgeOfSky = distance(vec2(0.0, RADIUS_OF_EARTH), skyIntersectionPoint);',
+        'float distanceToEdgeOfSky = clamp((1.0 - slantPathToEdgeOfSky / distance(vec2(0.0, RADIUS_OF_EARTH), normalizationIntersectionPoint)), 0.0, 1.0);',
+
+        '//Relative airmass, straight from the geometry: the slant path over the',
+        '//vertical one. 1.0 overhead, about 12.7 on the horizon.',
+        'float relativeAirmass = slantPathToEdgeOfSky / ATMOSPHERE_HEIGHT;',
 
         "//Use the distance to the star to determine it's perceived twinkling",
-        'float starBrightness = pow(100.0, (-starData.a + min(starAndSkyExposureReduction, 2.7)) * 0.20);',
+        'float starBrightness = starBrightnessGain * pow(100.0, (-starDatum.a + min(starAndSkyExposureReduction, 2.7)) * 0.20);',
 
         '//Modify the intensity and color of this star using approximation of stellar scintillation',
         'vec3 starColor = getStarColor(temperature, distanceToEdgeOfSky, colorTwinkleFactor(normalizedStarPosition));',
 
-        '//Pass this brightness into the fast Airy function to make the star glow',
-        'starBrightness *= max(fastAiry(approximateDistanceOnSphereStar), 0.0) * twinkleFactor(normalizedStarPosition, distanceToEdgeOfSky, sqrt(starBrightness) + 3.0);',
-        'return vec3(sqrt(starBrightness)) * pow(starColor, vec3(1.2));',
+        '//Scintillation is very nearly magnitude-independent, so this only tilts the',
+        '//depth slightly rather than scaling it.',
+        '//',
+        '//The scintillation index is a property of the ATMOSPHERE, not of the star:',
+        '//every star is an unresolved point, so the same wavefront distortion hits',
+        '//them all equally. It is the planets that hold steady, because they are',
+        '//resolved discs whose separate points average out. An earlier 0.4 floor',
+        '//here had bright stars twinkling 2.4x less than faint ones, which is',
+        '//backwards -- Sirius dancing near the horizon is the canonical example of',
+        '//the effect, not a counterexample to it. All that survives is a small',
+        "//perceptual nod: a star near the eye's threshold visibly blinks out where a",
+        '//bright one only shimmers, so the faintest keep a little extra depth.',
+        'float magnitudeDepth = mix(0.75, 1.0, pow(smoothstep(-1.5, 6.0, starDatum.a), 1.5));',
+        'starBrightness *= twinkleFactor(normalizedStarPosition, relativeAirmass, magnitudeDepth);',
+
+        '//Point spread evaluated separately so it keeps its own falloff. At the',
+        "//centre fastAiry is 1.0, so the star's peak is exactly what it was before",
+        '//the split -- only the halo tightens.',
+        'float starProfile = pow(max(fastAiry(approximateDistanceOnSphereStar), 0.0), starProfileSharpness);',
+
+        'return vec3(sqrt(starBrightness) * starProfile) * pow(starColor, vec3(1.2));',
       '}',
 
       'vec3 drawPlanetLight(vec3 planetColor, float planetMagnitude, vec3 planetPosition, vec3 skyPosition, float starAndSkyExposureReduction){',
@@ -3387,6 +3770,15 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         'planetBrightness *= max(fastAiry(approximateDistanceOnSphereStar), 0.0);',
         'return sqrt(vec3(planetBrightness)) * planetColor;',
       '}',
+
+      '#if($milkyWayEnabled)',
+        '$milkyWayFunctions',
+      '#endif',
+
+    '#endif',
+
+    '#if($halosEnabled)',
+      '$haloFunctions',
     '#endif',
 
     '#if($isMoonPass)',
@@ -3432,622 +3824,48 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       '}',
     '#endif',
 
-    'float interceptPlaneSurface(vec3 rayStartPosition, vec3 rayDirection, float height, float maxDistance){',
-      'float tGoal = rayDirection.y <= 0.0 ? -1.0 : (height - rayStartPosition.y) / rayDirection.y;',
-      'float tMax = sqrt(maxDistance * maxDistance / dot(rayDirection, rayDirection));',
-      'return min(tGoal, tMax);',
-    '}',
-
     '#if($auroraEnabled)',
-      "//I'm gonna do something weird. I propose that aurora look an aweful lot",
-      '//like water caustics - slower, with some texture ripples introduced with',
-      '//perlin noise.',
+      '//The aurora is marched once per frame by AuroraRenderer into the same',
+      '//stereographic map of the sky as the clouds (see aurora-march.glsl), so every',
+      '//pass only looks it up. Must match AURORA_MAP_K in aurora-march.glsl and',
+      '//AuroraRenderer.js, and CLOUD_MAP_K.',
+      'const float AURORA_MAP_K = 1.0723687100246826;',
+
+      '//The map is in units of the luminance of a real moonless sky (22 magnitudes per',
+      "//square arcsecond, 1.7e-4 cd/m2), worked out from Rayleighs. This sky's own dark",
+      '//floor, the airglow baseline, is far brighter than a real one, so the aurora is',
+      '//pinned to it by CONTRAST: a 100kR display stands about a hundred times over the',
+      '//night floor, here as it does outside, which is what the eye goes by.',
       '//',
-      "//To create my fake water caustics, I'm going to linearize and combine",
-      '//multiple tileable shader items to create the effect.',
-      '//From https://www.shadertoy.com/view/Msf3WH (MIT License)',
-      'vec2 hash(vec2 p){',
-        'vec2 p2 = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));',
-        'return 2.0 * fract(sin(p2) * 43758.5453123) - 1.0;',
-      '}',
-
-      'float perlinNoise(vec2 p){',
-        'const float K1 = 0.366025404; // (sqrt(3)-1)/2;',
-        'const float K2 = 0.211324865; // (3-sqrt(3))/6;',
-
-        'vec2  i = floor(p + (p.x + p.y) * K1);',
-        'vec2  a = p - i + (i.x + i.y) * K2;',
-        'float m = step(a.y, a.x);',
-        'vec2  o = vec2(m, 1.0 - m);',
-        'vec2  b = a - o + K2;',
-        'vec2  c = a - 1.0 + 2.0 * K2;',
-        'vec3  h = max(0.5 - vec3(dot(a, a), dot(b, b), dot(c, c) ), 0.0);',
-        'vec3  n = h * h * h * h * vec3(dot(a, hash(i + 0.0)), dot(b, hash(i + o)), dot(c, hash(i + 1.0)));',
-
-        'return dot(n, vec3(70.0));',
-      '}',
-
-      'float auroraHeightmap(vec2 uv, float t){',
-        'float halfTime = 0.5 * t;',
-        'float quarterTime = 0.5 * halfTime;',
-
-        '//Offsets from the perlin noise',
-        'float perlinOffset1 = perlinNoise(16.0 * (uv + vec2(0.1, 0.2) * t));',
-        'float perlinOffset2 = perlinNoise(16.0 * (uv - vec2(0.4, 0.3) * halfTime));',
-        'vec2 pSample = 0.07 * vec2(perlinOffset1, perlinOffset2);',
-
-        '//Sample our caustic shader',
-        'vec2 uv1 = uv + vec2(0.8, 0.1) * quarterTime;',
-        'vec2 uv2 = uv - vec2(0.2, 0.7) * quarterTime;',
-        'float aSample1 = texture(auroraSampler, (uv1 + pSample) * 0.25).r;',
-        'float aSample2 = texture(auroraSampler, uv1 * 0.25).r;',
-        'float aSample3 = texture(auroraSampler, uv2 * 0.25).g;',
-        'float aSample4 = texture(auroraSampler, (uv2 + pSample) * 0.25).g;',
-
-        '//Combine our caustic shader results',
-        'float cCombined1 = 1.7 * min(max(aSample1, aSample2), max(aSample3, aSample4));',
-        'return cCombined1 * cCombined1;',
-      '}',
-
-      '//Is this scientifically correct?! No, I doubt it. I just grabbed some relative values',
-      "//and I'm hoping this will give me a nice sense of varying these things.",
-      '//Note that both magenta nitrogen aurora and red aurora are rather rare, so you are',
-      '//unlikely to see them, their values are set as such below, and use electron velocity',
-      "//in combination with the aurora 'height' (which is a rough estimate for quantity)",
-      '//to determine which aurora is visible. At this point, we are just faking it till',
-      '//we can get more accurate values for simulating this.',
-      'vec3 auroraColor(float auroraNoiseValue, float heightOfRay, float avgElectronVelocityScalar,',
-                       'vec3 excitedNitrogenSpectrumEmission, vec3 molecularO2SpectralEmission, vec3 atomicOxygenSpectralEmission){',
-
-        'float h = heightOfRay - RADIUS_OF_EARTH;',
-        'vec3 outputLightIntensity = vec3(0.0);',
-        'float centroidValue;',
-        'float linearIntensityFader;',
-
-        '//Nitrogen contribution',
-        'if(h > 60.0 && h < 120.0){',
-          'centroidValue = (h - 90.0) / 70.0;',
-          'linearIntensityFader = clamp(auroraNoiseValue - nitrogenCutOff, 0.0, 1.0);',
-          'outputLightIntensity += nitrogenIntensity * excitedNitrogenSpectrumEmission * linearIntensityFader * exp(-centroidValue * centroidValue);',
+      '//AURORA_ARTISTIC_GAIN is the one knob past the physics, for a scene that wants it',
+      '//louder or quieter.',
+      'const float AURORA_ARTISTIC_GAIN = 1.0;',
+      'vec3 sampleAuroraMap(vec3 direction, float darkSkyLuminance){',
+        'if(direction.y <= 0.0){',
+          'return vec3(0.0);',
         '}',
-
-        '//Molecular oxygen contribution',
-        'if(h > 100.0 && h < 250.0){',
-          'centroidValue = (h - 175.0) / 50.5;',
-          'linearIntensityFader = clamp(auroraNoiseValue - molecularOxygenCutOff, 0.0, 1.0);',
-          'outputLightIntensity += molecularOxygenIntensity * molecularO2SpectralEmission * linearIntensityFader * exp(-centroidValue * centroidValue);',
-        '}',
-
-        '//Atomic oxygen contribution',
-        'if(h > 150.0 && h < 600.0){',
-          'centroidValue = (h - 375.0) / 80.5;',
-          'linearIntensityFader = clamp(auroraNoiseValue - atomicOxygenCutOff, 0.0, 1.0);',
-          'outputLightIntensity += atomicOxygenIntensity * atomicOxygenSpectralEmission * linearIntensityFader * exp(-centroidValue * centroidValue);',
-        '}',
-
-        'return max(vec3(outputLightIntensity), 0.0);',
-      '}',
-
-      'vec3 auroraRayMarchPass(vec3 rayStartPosition, vec3 rayDirection, float starAndSkyExposureReduction){',
-        'float uvScaling = 4.0;',
-        'float rayInterceptStartTime = interceptPlaneSurface(rayStartPosition + RADIUS_OF_EARTH, rayDirection, RADIUS_OF_AURORA_BOTTOM + RADIUS_OF_EARTH, auroraCutoffDistance);',
-        'float rayInterceptEndTime = interceptPlaneSurface(rayStartPosition + RADIUS_OF_EARTH, rayDirection, RADIUS_OF_AURORA_TOP + RADIUS_OF_EARTH, auroraCutoffDistance);',
-        'float rayDeltaT = (rayInterceptEndTime - rayInterceptStartTime) / numberOfAuroraRaymarchingSteps;',
-        'float auroraNoiseValue;',
-        'vec3 auroraColorValue0;',
-        'vec3 auroraColorValuef;',
-        'vec3 lastPosition;',
-        'vec3 linearAuroraGlow = vec3(0.0);',
-        'float auroraBrightness = pow(150.0, min(starAndSkyExposureReduction, 2.7) * 0.20);',
-        'if(rayInterceptStartTime > 0.0){',
-          'vec3 nitrogenLinear = sRGBToLinear(vec4(nitrogenColor, 1.0)).rgb;',
-          'vec3 molecularO2Linear = sRGBToLinear(vec4(molecularOxygenColor, 1.0)).rgb;',
-          'vec3 atomicOxygenLinear = sRGBToLinear(vec4(atomicOxygenColor, 1.0)).rgb;',
-          'lastPosition = rayStartPosition + rayInterceptStartTime * rayDirection;',
-          'vec2 auroraNoiseTextureUV = vec2(lastPosition.x, lastPosition.z);',
-          'auroraNoiseValue = auroraHeightmap(auroraNoiseTextureUV / 1600.0, uTime / 16000.0);',
-          'auroraColorValue0 = auroraColor(auroraNoiseValue, lastPosition.y, 0.5, nitrogenLinear, molecularO2Linear, atomicOxygenLinear); //Setting the velocity value to a constant while we test this out.',
-          'for(float i = 1.0; i < numberOfAuroraRaymarchingSteps; i++){',
-            '//Determine the position of our raymarcher in the sky',
-            '//Per-pixel, per-step blue noise lookup using screen coords',
-            'vec2 noiseUV = (gl_FragCoord.xy + vec2(i * 7.0, i * 11.0)) * 0.0078125;',
-            'float blueNoise = texture(blueNoiseTexture, noiseUV).r * 2.0 - 1.0;',
-            'float d = rayDeltaT * (0.75 + 0.5 * blueNoise);',
-            'vec3 currentPosition = lastPosition + rayDirection * d;',
-
-            'auroraNoiseTextureUV = vec2(currentPosition.x, currentPosition.z);',
-            'auroraNoiseValue = auroraHeightmap(auroraNoiseTextureUV / 1600.0, uTime / 16000.0);',
-            'auroraColorValuef = auroraColor(auroraNoiseValue, currentPosition.y, 0.5, nitrogenLinear, molecularO2Linear, atomicOxygenLinear); //Setting the velocity value to a constant while we test this out.',
-
-            '//Integrate using the trapezoidal rule',
-            'linearAuroraGlow += 0.5 * (auroraColorValue0 + auroraColorValuef) * d;//We linearly scale by the longer distances to cancel out the effect of fewer samples',
-
-            '//Save the current position as the last position so we can determine the distance between points the next time',
-            'lastPosition = currentPosition;',
-            'auroraColorValue0 = auroraColorValuef;',
-          '}',
-          'linearAuroraGlow = 0.00028 * linearAuroraGlow;',
-        '}',
-
-        'return linearAuroraGlow * auroraBrightness; //Linear multiplier for artistic control',
+        'vec2 uv = 0.5 + 0.5 * direction.xz / ((1.0 + direction.y) * AURORA_MAP_K);',
+        'return texture(auroraMap, uv).rgb * (darkSkyLuminance * AURORA_ARTISTIC_GAIN);',
       '}',
     '#endif',
 
-    '//Cloud code',
+    '//Cloud lookup',
     '#if(!$isMeteringPass && $cloudsEnabled)',
-      '//For cloud rendering',
-      '/* https://www.shadertoy.com/view/XsX3zB',
-       '*',
-       '* The MIT License',
-       '* Copyright (c) 2013 Nikita Miropolskiy',
-       '*',
-       '* ( license has been changed from CCA-NC-SA 3.0 to MIT',
-       '*',
-       '*   but thanks for attributing your source code when deriving from this sample',
-       '*   with a following link: https://www.shadertoy.com/view/XsX3zB )*/',
+      '//Must match CLOUD_MAP_K in cloud-march.glsl, cloud-resolve.glsl and CloudRenderer.js',
+      'const float CLOUD_MAP_K = 1.0723687100246826;',
 
-      '/* discontinuous pseudorandom uniformly distributed in [-0.5, +0.5]^3 */',
-      'vec3 random3(vec3 c) {',
-      '	float j = 4096.0*sin(dot(c,vec3(17.0, 59.4, 15.0)));',
-      '	vec3 r;',
-      '	r.z = fract(512.0*j);',
-      '	j *= .125;',
-      '	r.x = fract(512.0*j);',
-      '	j *= .125;',
-      '	r.y = fract(512.0*j);',
-      '	return r-0.5;',
-      '}',
-
-      '/* skew constants for 3d simplex functions */',
-      'const float F3 =  0.3333333;',
-      'const float G3 =  0.1666667;',
-
-      '/* 3d simplex noise */',
-      'float simplex3d(vec3 p) {',
-      "	 /* 1. find current tetrahedron T and it's four vertices */",
-      '	 /* s, s+i1, s+i2, s+1.0 - absolute skewed (integer) coordinates of T vertices */',
-      '	 /* x, x1, x2, x3 - unskewed coordinates of p relative to each of T vertices*/',
-
-      '	 /* calculate s and x */',
-      '	 vec3 s = floor(p + dot(p, vec3(F3)));',
-      '	 vec3 x = p - s + dot(s, vec3(G3));',
-
-      '	 /* calculate i1 and i2 */',
-      '	 vec3 e = step(vec3(0.0), x - x.yzx);',
-      '	 vec3 i1 = e*(1.0 - e.zxy);',
-      '	 vec3 i2 = 1.0 - e.zxy*(1.0 - e);',
-
-      '	 /* x1, x2, x3 */',
-      '	 vec3 x1 = x - i1 + G3;',
-      '	 vec3 x2 = x - i2 + 2.0*G3;',
-      '	 vec3 x3 = x - 1.0 + 3.0*G3;',
-
-      '	 /* 2. find four surflets and store them in d */',
-      '	 vec4 w, d;',
-
-      '	 /* calculate surflet weights */',
-      '	 w.x = dot(x, x);',
-      '	 w.y = dot(x1, x1);',
-      '	 w.z = dot(x2, x2);',
-      '	 w.w = dot(x3, x3);',
-
-      '	 /* w fades from 0.6 at the center of the surflet to 0.0 at the margin */',
-      '	 w = max(0.6 - w, 0.0);',
-
-      '	 /* calculate surflet components */',
-      '	 d.x = dot(random3(s), x);',
-      '	 d.y = dot(random3(s + i1), x1);',
-      '	 d.z = dot(random3(s + i2), x2);',
-      '	 d.w = dot(random3(s + 1.0), x3);',
-
-      '	 /* multiply d by w^4 */',
-      '	 w *= w;',
-      '	 w *= w;',
-      '	 d *= w;',
-
-      '	 /* 3. return the sum of the four surflets */',
-      '	 return dot(d, vec4(52.0));',
-      '}',
-
-      '/* const matrices for 3d rotation */',
-      'const mat3 rot1 = mat3(-0.37, 0.36, 0.85,-0.14,-0.93, 0.34,0.92, 0.01,0.4);',
-      'const mat3 rot2 = mat3(-0.55,-0.39, 0.74, 0.33,-0.91,-0.24,0.77, 0.12,0.63);',
-      'const mat3 rot3 = mat3(-0.71, 0.52,-0.47,-0.08,-0.72,-0.68,-0.7,-0.45,0.56);',
-
-      'float linearGradient(float zeroHeight, float oneHeight, float x){',
-        'return clamp((x - zeroHeight) / (oneHeight - zeroHeight), 0.0, 1.0);',
-      '}',
-
-      '/* directional artifacts can be reduced by rotating each octave */',
-      'float simplex3dFractal(vec3 m, vec2 cloudVelocity, float cloudDensity, float heightPercentage) {',
-        'vec3 cloudOffset = -vec3(cloudVelocity * cloudTime / 500.0, 0.0);',
-        'cloudOffset = vec3(cloudOffset.x, 0.0, cloudOffset.y);',
-        'vec3 offsetM = m + cloudOffset;',
-        'offsetM = offsetM * vec3(1.5E-4, 3.0E-4, 1.5E-4);',
-        'vec3 offsetM1 = offsetM * rot1;',
-        'vec3 offsetM2 = offsetM * rot2;',
-        'vec3 offsetM3 = offsetM * rot3;',
-        'float baseFbm = 0.5000152*simplex3d(offsetM1) + 0.2500305 * simplex3d(2.0 * offsetM2)',
-        '+ 0.125061*simplex3d(4.0 * offsetM3) + 0.0625221 * simplex3d(8.0 * offsetM)',
-        '+ 0.031494*simplex3d(16.0 * offsetM1) + 0.0161132 * simplex3d(32.0 * offsetM2)',
-        '+ 0.008789*simplex3d(64.0 * offsetM3) + 0.0058875 * simplex3d(128.0 * offsetM);',
-        'baseFbm = clamp(0.5 * baseFbm + 0.5, 0.0, 1.0);',
-        'float fadeOut = linearGradient(1.0, cloudFadeOutStartPercent, heightPercentage);',
-        'float fadeIn = linearGradient(0.0, cloudFadeInEndPercent, heightPercentage);',
-        '// Height blend: 0 at cloud bottom, 1 at cloud top',
-        'float heightBlend = linearGradient(0.0, cloudFadeInEndPercent + 0.05, heightPercentage);',
-        'vec4 worleyTex = texture(cloudLUTs, offsetM * rot2 * 7.0);',
-        'float worleyCoarse = clamp(dot(worleyTex.rgb, vec3(0.625, 0.125, 0.25)) + 0.09, 0.0, 1.0);',
-        '// Perlin-Worley carving: applied at cloud top only, preserving FBM bumps at cloud bottom/sides',
-        '// This gives puffy rounded tops while keeping visible detail when looking up at clouds',
-        'float cloudBase = clamp(baseFbm - (1.0 - worleyCoarse) * 0.20 * heightBlend, 0.0, 1.0);',
-        'return min(cloudDensity - cloudBase * fadeIn * fadeOut, 0.0) / (cloudDensity - 1.0);',
-      '}',
-
-      '// Cheap 4-octave density for cone shadow sampling (avoids full 8-octave cost per shadow sample)',
-      'float cloudDensityFast(vec3 m, float cloudDensityParam, float heightPercentage) {',
-        'vec3 cloudOffset = -vec3(cloudVelocity * cloudTime / 500.0, 0.0);',
-        'cloudOffset = vec3(cloudOffset.x, 0.0, cloudOffset.y);',
-        'vec3 offsetM = (m + cloudOffset) * vec3(1.5E-4, 3.0E-4, 1.5E-4);',
-        'float fbm = 0.5000152*simplex3d(offsetM * rot1) + 0.2500305*simplex3d(2.0 * offsetM * rot2)',
-        '+ 0.125061*simplex3d(4.0 * offsetM * rot3) + 0.0625221*simplex3d(8.0 * offsetM);',
-        'fbm = clamp(0.5 * fbm + 0.5, 0.0, 1.0);',
-        'float fadeOut = linearGradient(1.0, cloudFadeOutStartPercent, heightPercentage);',
-        'float fadeIn = linearGradient(0.0, cloudFadeInEndPercent, heightPercentage);',
-        '// Worley carving must match simplex3dFractal so shadow samples see the same bulge structure',
-        'float heightBlend = linearGradient(0.0, cloudFadeInEndPercent + 0.05, heightPercentage);',
-        'float worleyCoarse = clamp(dot(texture(cloudLUTs, offsetM * rot2 * 7.0).rgb, vec3(0.625, 0.125, 0.25)) + 0.09, 0.0, 1.0);',
-        'float cloudBase = clamp(fbm - (1.0 - worleyCoarse) * 0.20 * heightBlend, 0.0, 1.0);',
-        'return min(cloudDensityParam - cloudBase * fadeIn * fadeOut, 0.0) / (cloudDensityParam - 1.0);',
-      '}',
-
-      'float henyayGreenstein(float g, float cosOfVAndL){',
-        'float t = 1.0 + g * g - 2.0 * g * cosOfVAndL;',
-        'return ONE_OVER_FOUR_PI * (1.0 - g * g) / (t * sqrt(t));',
-      '}',
-
-      '//Three-lobe phase function: softened forward bulk (g=0.5), gentle',
-      '//backward (g=-0.2) for anti-sun pickup at high density, and a separate',
-      '//narrow silver-lining lobe (g=0.95, weight 0.04). The previous',
-      '//g=0.8/-0.3 dual-lobe gave a 256x sun/perpendicular ratio for the bulk',
-      '//(HG(0.8,1)=3.58 vs HG(0.8,0)=0.014) -- far above what real cumulus',
-      '//exhibits -- which made cumulonimbus viewed perpendicular to the sun',
-      '//read as dim flat haze. Decoupling silver into its own lobe keeps the',
-      '//bulk integrand soft (~32x ratio with g=0.5) so MS terms can carry the',
-      '//bulk diffuse component, while the narrow silver lobe (peak HG=62 at',
-      '//cos=1, weight 0.04 -> ~2.48 contribution, total cos=1 peak ~2.95)',
-      '//gives sun-edge sparkle that reads as visible glow. Silver weight is',
-      '//small because the lobe is very tall: at silver=0.10 the spike was',
-      '//4.6x the bulk forward and added an arc-welder sheen; at silver=0.01',
-      "//the peak was only ~1.10 (1/3 of the old dual-lobe's 3.58) and cloud",
-      '//tops looked flat-white with no glow. 0.04 sits between, restoring',
-      '//sun-edge pop without arc-welder.',
-      'float hillaireHenyayGreenstein(float cosOfVAndL, float density){',
-        'float forward = henyayGreenstein(0.5, cosOfVAndL);',
-        'float backward = henyayGreenstein(-0.2, cosOfVAndL);',
-        'float silver = henyayGreenstein(0.95, cosOfVAndL) * 0.04;',
-        'float w = clamp(density * 5.0, 0.0, 1.0);',
-        'return mix(forward, mix(forward, backward, 0.5), w) + silver;',
-      '}',
-
-      'vec4 cloudRayMarcher(vec3 rayStartPosition, vec3 rayDirection, float starAndSkyExposureReduction, vec3 sunSourceColor, vec3 moonSourceColor, vec3 atmosphericFog){',
-        '//This is in meters',
-        'float globalCloudStartHeight = cloudStartHeight + rayStartPosition.y;',
-        'float globalCloudEndHeight = cloudEndHeight + rayStartPosition.y;',
-        'float cloudThickness = globalCloudEndHeight - globalCloudStartHeight;',
-        'float rayStartPositionInKm = rayStartPosition.y * METERS_TO_KM;',
-        'float rayInterceptStartTime = interceptPlaneSurface(rayStartPosition + RADIUS_OF_EARTH, rayDirection, rayStartPosition.y + cloudStartHeight  + RADIUS_OF_EARTH, cloudCutoffDistance);',
-        'float rayInterceptEndTime = interceptPlaneSurface(rayStartPosition + RADIUS_OF_EARTH, rayDirection, rayStartPosition.y + cloudEndHeight  + RADIUS_OF_EARTH, cloudCutoffDistance);',
-        'float rayDeltaT = (rayInterceptEndTime - rayInterceptStartTime) / numberOfCloudMarchSteps;',
-        'float rayTransmittance = 1.0;',
-        'vec3 luminance = vec3(0.0);',
-        'float cloudDensity0;',
-        'vec3 firstContactPosition = rayStartPosition;',
-        'bool hasFirstContact = false;',
-        '// ambientFactor: steep sun-elevation fade. Moon weight reduced from',
-        '// 0.5 to 0.15 -- at twilight with moon at moderate elevation, the old',
-        '// 0.5 weight kept ambientFactor at ~0.25, which combined with the',
-        '// 8x->3x ambient coefficient still produced enough zenith-blue ambient',
-        '// to wash out the (correctly-reddened-but-DIM) sun direct/MS at',
-        '// alpenglow times. Real moonlight is ~1/400000 of sunlight; our HDR',
-        '// ratio is ~1/6 (heavily compressed), so the moon contribution to',
-        '// cloud-body ambient was overstated. 0.15 keeps full moon nights',
-        "// visibly silver but lets the sun's reddened direct path read as",
-        "// orange when it's the dominant source.",
-        '//',
-        '// Floor 0 (was 0.05): the 0.05 floor multiplied ambientLightPY which',
-        '// LightingManager pre-ramps with sunGate = max(0, sun.y*1.5 + 0.3),',
-        '// so pre-dawn (sun.y = -0.1 to -0.2) had hemispherical intensity 6x',
-        '// higher than late-night floor and a noticeably-blue Rayleigh-tinted',
-        '// color from the upper-atmosphere sky LUT. The 0.05 x that produced',
-        '// visible blue cloud tint at pre-dawn even with sky still nearly',
-        '// black. Floor 0 means clouds silhouette properly when both lights',
-        '// are below their cloud-local horizon -- direct+MS carry whenever',
-        "// there's any actual delivered light.",
-        'float ambientFactor = clamp(max(sunPosition.y * 2.0, moonPosition.y * 0.15), 0.0, 1.0);',
-
-        '// Dual-light path: compute sun and moon contributions independently and',
-        '// sum them at each step. Eliminates the dominance-switch jump that',
-        '// happened when picking ONE source at the sun/moon brightness crossover',
-        '// (direction flip -> cone shadow flip -> bright/dark cloud sides swap',
-        '// instantly). Now sun fades out smoothly via sunSourceColor while moon',
-        '// fades in via moonSourceColor -- both physically present.',
-        '//',
-        '// Skip flags are uniform across all pixels (driven by source colors which',
-        '// are uniform-derived), so the GPU branch is a free skip when one light',
-        '// is well below horizon. Mid-day skips moon, deep night skips sun, only',
-        '// ~30 min around twilight runs both.',
-        '//',
-        '// Sign convention: light positions are direction vectors FROM origin TO',
-        '// sun/moon. rayDirection is camera-into-scene. cosViewLight = dot(rayDir,',
-        '// lightDir) is the cos of the scattering angle: +1 = looking AT light',
-        '// (forward Mie peak / silver), -1 = looking away (backward HG).',
-        'bool computeSun = dot(sunSourceColor, vec3(1.0)) > 0.0;',
-        'bool computeMoon = dot(moonSourceColor, vec3(1.0)) > 0.0;',
-        'float cosViewSunLight = dot(rayDirection, sunPosition);',
-        'float cosViewMoonLight = dot(rayDirection, moonPosition);',
-
-        '// Cone shadow step size: 15% of cloud thickness per sample',
-        'float coneShadowStep = cloudThickness * 0.15;',
-
-        'if(rayInterceptStartTime > 0.0){',
-          'vec3 lastPosition = rayStartPosition + rayInterceptStartTime * rayDirection;',
-          'float heightPercentage = (lastPosition.y - globalCloudStartHeight) / cloudThickness;',
-          'cloudDensity0 = simplex3dFractal(lastPosition, cloudVelocity, cloudCoverage, heightPercentage);',
-          'float cloudDensity = 0.0;',
-          'if(cloudDensity0 > 0.0){',
-            'firstContactPosition = lastPosition;',
-            'hasFirstContact = true;',
-          '}',
-
-          '//Jitter starting position using blue noise (before the loop). Full-step',
-          '//jitter is required -- half-step let visible banding rings through, and',
-          '//the buzz from full jitter is preferable. Real cleanup of the noise',
-          '//needs either much higher numberOfCloudMarchSteps or a TAA pass that',
-          '//averages over recent frames.',
-          'float cloudBlueNoise = texture(blueNoiseTexture, gl_FragCoord.xy * 0.0078125).r;',
-          'float startJitter = cloudBlueNoise * rayDeltaT;',
-          'lastPosition += rayDirection * startJitter;',
-
-          'for(float i = 0.0; i < numberOfCloudMarchSteps; i++){',
-            '//Determine the position of our raymarcher in the sky',
-            'vec3 currentPosition = lastPosition + rayDirection * rayDeltaT;',
-            'heightPercentage = (currentPosition.y - globalCloudStartHeight) / cloudThickness;',
-
-            '//Calculate cloud density at this step',
-            'float cloudDensityf = simplex3dFractal(currentPosition, cloudVelocity, cloudCoverage, heightPercentage);',
-            'cloudDensity += 0.5 * (cloudDensity0 + cloudDensityf) * rayDeltaT;',
-            'rayTransmittance = exp(-0.2 * cloudDensity);',
-
-            "//Empty-space skip: if there's no cloud at this sample, the entire",
-            '//lighting block (8 cone density samples for shadow + 2 transmittance',
-            '//LUT lookups + 2 phase evals + ambient) contributes 0 (everything',
-            '//multiplies through cloudDensityf = 0 via stepBase). Gating here',
-            '//avoids the wasted work. Trapezoidal density integration above and',
-            '//the cloudDensity0/lastPosition/early-exit updates below stay',
-            '//unconditional so accumulation and termination remain correct.',
-            '//Big win on clear-sky pixels (most of frame in typical scenes).',
-            'if(cloudDensityf > 0.0){',
-              '//Per-sample atmospheric transmittance Y param (independent of light dir).',
-            '//BUG FIX: currentPosition.y is in METERS with RADIUS_OF_EARTH*1000',
-            '//already baked in (see rayStartPosition construction in main()),',
-            '//so `currentPosition.y * METERS_TO_KM` already gives R_e + altitude',
-            '//in km. The previous form was adding RADIUS_OF_EARTH on top, producing',
-            '//~2*R_e + altitude (~12733 km) which clamped to Y=1 (top of atmosphere)',
-            '//in the LUT -- returning transmittance ~ (1,1,1) with NO reddening.',
-            "//That's why sun-lit clouds at sunset never got their orange tint:",
-            '//the per-sample atmospheric transmittance was always sampling the',
-            '//out-of-range top-of-atmosphere cell, giving white sun light to the',
-            '//cloud regardless of sun elevation.',
-            'float yLightSrc = parameterizationOfHeightToY(currentPosition.y * METERS_TO_KM);',
-
-            '// Powder + SHADOW_SIGMA_T factor are light-independent -- compute once.',
-            '//',
-            '// Schneider Beer-Powder (HZD GDC 2015): density-dependent contrast --',
-            '// thin wisps dim sharply, dense puffs stay bright. Multiplier 6.0',
-            '// chosen so density 0.05 -> 0.26, density 0.3 -> 0.83. Direct only;',
-            "// MS terms keep their smooth fill so cores don't go fully dark.",
-            '//',
-            '// SHADOW_SIGMA_T 0.32 calibrated for the 4-sample linear-near-weighted',
-            '// shadow scheme (CloudRenderer-style taper, our sample budget): 4',
-            '// evenly-spaced samples at mid-quartiles 0.125/0.375/0.625/0.875 of',
-            '// coneShadowStep, weights (4-k)/4 so closest sample contributes 1.0',
-            '// and farthest contributes 0.25 (sum 2.5, vs 4 for uniform). At',
-            '// uniform density the OD matches the previous 4-sample far-weighted',
-            '// scheme. The visual difference shows up at non-uniform density:',
-            '// bumps with another bump immediately above get sharply darker',
-            '// crevices (near-weighted), while bottoms of thick overcast get',
-            '// slightly lighter (far-weighted under-counted). Net effect is',
-            '// crisper cauliflower self-shadow.',
-            '// We tried 8 samples for noticeably better velvet but the 2x shadow',
-            "// cost wasn't worth it -- 4 near-weighted captures most of the gain",
-            '// for the same cost as the old 4 far-weighted.',
-            'float powder = 1.0 - exp(-cloudDensityf * 6.0);',
-            'const float SHADOW_SIGMA_T = 0.32;',
-            'float shadowFactor = SHADOW_SIGMA_T * coneShadowStep / 4.0;',
-
-            '// sigma_s = 0.18 (m^-1 coefficient on density). Below sigma_t=0.2',
-            '// for albedo ~0.9 -- slightly under physical (real cumulus is ~0.99)',
-            '// but tuned for our HDR scale + AESFilmic tonemap.',
-            '//',
-            '// The * cloudDensityf factor in the integrand ties luminance to local',
-            '// scattering material -- without it, a clear-air step contributes the',
-            '// same as a dense puff step.',
-            '//',
-            '// MS weights canonical Wrenninge a=b=0.5: MS1 weight 0.5 with 0.5x',
-            '// extinction reduction, MS2 weight 0.25 with 0.25x reduction.',
-            'vec3 stepBase = rayDeltaT * cloudDensityf * vec3(0.18);',
-
-            '// === SUN CONTRIBUTION ===',
-            'if(computeSun){',
-              'vec2 uvSun = vec2(parameterizationOfCosOfViewZenithToX(max(sunPosition.y, 0.0)), yLightSrc);',
-              'vec3 sunAtmoTrans = texture(transmittance, uvSun).rgb;',
-
-              '// 4 shadow samples at mid-quartiles of coneShadowStep, linearly',
-              '// near-weighted. See SHADOW_SIGMA_T comment above for rationale.',
-              'vec3 ssp0 = currentPosition + sunPosition * coneShadowStep * 0.125;',
-              'vec3 ssp1 = currentPosition + sunPosition * coneShadowStep * 0.375;',
-              'vec3 ssp2 = currentPosition + sunPosition * coneShadowStep * 0.625;',
-              'vec3 ssp3 = currentPosition + sunPosition * coneShadowStep * 0.875;',
-              'float sh0 = clamp((ssp0.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float sh1 = clamp((ssp1.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float sh2 = clamp((ssp2.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float sh3 = clamp((ssp3.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float sd0 = cloudDensityFast(ssp0, cloudCoverage, sh0);',
-              'float sd1 = cloudDensityFast(ssp1, cloudCoverage, sh1);',
-              'float sd2 = cloudDensityFast(ssp2, cloudCoverage, sh2);',
-              'float sd3 = cloudDensityFast(ssp3, cloudCoverage, sh3);',
-              'float sunOD = shadowFactor * (sd0 * 1.0 + sd1 * 0.75 + sd2 * 0.5 + sd3 * 0.25);',
-              'float sunShB = exp(-sunOD);',
-              'float sunShB1 = exp(-sunOD * 0.5);',
-              'float sunShB2 = exp(-sunOD * 0.25);',
-
-              'float phaseSun = hillaireHenyayGreenstein(cosViewSunLight, cloudDensityf);',
-              'float phaseSunMS = mix(phaseSun, ONE_OVER_FOUR_PI, 0.5);',
-
-              'vec3 sunBase = stepBase * sunSourceColor * sunAtmoTrans;',
-              'luminance += sunBase * rayTransmittance * sunShB * phaseSun * powder;',
-              'luminance += 0.5 * sunBase * exp(-0.1 * cloudDensity) * sunShB1 * phaseSunMS;',
-              'luminance += 0.25 * sunBase * exp(-0.05 * cloudDensity) * sunShB2 * ONE_OVER_FOUR_PI;',
-            '}',
-
-            '// === MOON CONTRIBUTION ===',
-            'if(computeMoon){',
-              'vec2 uvMoon = vec2(parameterizationOfCosOfViewZenithToX(max(moonPosition.y, 0.0)), yLightSrc);',
-              'vec3 moonAtmoTrans = texture(transmittance, uvMoon).rgb;',
-
-              'vec3 msp0 = currentPosition + moonPosition * coneShadowStep * 0.125;',
-              'vec3 msp1 = currentPosition + moonPosition * coneShadowStep * 0.375;',
-              'vec3 msp2 = currentPosition + moonPosition * coneShadowStep * 0.625;',
-              'vec3 msp3 = currentPosition + moonPosition * coneShadowStep * 0.875;',
-              'float mh0 = clamp((msp0.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float mh1 = clamp((msp1.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float mh2 = clamp((msp2.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float mh3 = clamp((msp3.y - globalCloudStartHeight) / cloudThickness, 0.0, 1.0);',
-              'float md0 = cloudDensityFast(msp0, cloudCoverage, mh0);',
-              'float md1 = cloudDensityFast(msp1, cloudCoverage, mh1);',
-              'float md2 = cloudDensityFast(msp2, cloudCoverage, mh2);',
-              'float md3 = cloudDensityFast(msp3, cloudCoverage, mh3);',
-              'float moonOD = shadowFactor * (md0 * 1.0 + md1 * 0.75 + md2 * 0.5 + md3 * 0.25);',
-              'float moonShB = exp(-moonOD);',
-              'float moonShB1 = exp(-moonOD * 0.5);',
-              'float moonShB2 = exp(-moonOD * 0.25);',
-
-              'float phaseMoon = hillaireHenyayGreenstein(cosViewMoonLight, cloudDensityf);',
-              'float phaseMoonMS = mix(phaseMoon, ONE_OVER_FOUR_PI, 0.5);',
-
-              'vec3 moonBase = stepBase * moonSourceColor * moonAtmoTrans;',
-              'luminance += moonBase * rayTransmittance * moonShB * phaseMoon * powder;',
-              'luminance += 0.5 * moonBase * exp(-0.1 * cloudDensity) * moonShB1 * phaseMoonMS;',
-              'luminance += 0.25 * moonBase * exp(-0.05 * cloudDensity) * moonShB2 * ONE_OVER_FOUR_PI;',
-            '}',
-
-            '// Height-modulated ambient inside the loop (Enscape shadertoy style,',
-            '// ref: https://www.shadertoy.com/view/4dSBDt). Quadratic ramp on',
-            '// h*h with floor 0.05 concentrates ambient near cloud tops so dense',
-            '// overcast bottoms drop to ~1/30 of the top brightness -- gives the',
-            '// dramatic ominous-dark cumulus underside character of stormy',
-            '// weather. Was previously linear 0.2->1.5 (1/7.5 ratio), which left',
-            '// bottoms readably grey rather than dim. The trailing *1.5 boost',
-            '// was dropped -- heightAmbientFactor already maxes at 1.5 at cloud',
-            '// top, so the extra multiplier was double-dipping and pushed',
-            '// shadow-side cloud tops to nearly the same tonemapped brightness',
-            '// as direct-sunlit faces, killing cauliflower contrast.',
-            'float heightAmbientFactor = mix(0.05, 1.5, heightPercentage * heightPercentage);',
-            'luminance += 0.2 * rayTransmittance * rayDeltaT * cloudDensityf * heightAmbientFactor * ambientLightPY * ambientFactor;',
-            '} // end empty-space skip gate',
-
-            '//Update previous values',
-            'cloudDensity0 = cloudDensityf;',
-            'lastPosition = currentPosition;',
-            'if(cloudDensityf > 0.0 && !hasFirstContact){',
-              'firstContactPosition = lastPosition;',
-              'hasFirstContact = true;',
-            '}',
-            'if(rayTransmittance < 0.0001){',
-              'break;',
-            '}',
-          '}',
+      '//Stereographic projection from the nadir onto the cloud map. The map holds four',
+      '//degrees of guard band below the horizon; past that there are no clouds, and',
+      '//the 1 / (1 + y) would run off towards infinity at the nadir.',
+      '//',
+      '//The map is PREMULTIPLIED -- rgb is cloud light already scaled by opacity -- so',
+      '//it composites as sky * (1 - a) + rgb (see cloud-march.glsl for why).',
+      'vec4 sampleCloudMap(vec3 direction){',
+        'if(direction.y < -0.06){',
+          'return vec4(0.0);',
         '}',
-        'if(hasFirstContact){',
-          '//Proper atmospheric perspective using the Elek/Chalmers LUT subtraction:',
-          '//  S(viewer->cloud) = S(viewer->inf) - T(viewer->cloud) * S(cloud->inf)',
-          "//The inscattering LUTs don't have earth shadow baked in (that's applied",
-          '//post-hoc in linearAtmosphericPass), so this naturally gives shadow-free',
-          '//fog for the short near-ground viewer-to-cloud path.',
-          'float viewCosZenith = max(rayDirection.y, 0.0);',
-          'float xParam = parameterizationOfCosOfViewZenithToX(viewCosZenith);',
-          'float observerR = rayStartPosition.y * METERS_TO_KM;',
-          'float cloudR = firstContactPosition.y * METERS_TO_KM;',
-          'float yObs = parameterizationOfHeightToY(observerR);',
-          'float yCloud = parameterizationOfHeightToY(cloudR);',
-
-          '//Viewer-to-cloud transmittance: T(v->c) = T(v->inf) / T(c->inf)',
-          'vec3 T_obs = texture(transmittance, vec2(xParam, yObs)).rgb;',
-          'vec3 T_cloud = texture(transmittance, vec2(xParam, yCloud)).rgb;',
-          'vec3 T_path = T_obs / max(T_cloud, vec3(0.001));',
-
-          '//Attenuate cloud luminance by viewer-to-cloud extinction',
-          'luminance *= T_path;',
-
-          '//Compute inscattering along viewer-to-cloud path for sun',
-          'float zSun = parameterizationOfCosOfSourceZenithToZ(sunPosition.y);',
-          'vec3 uv3ObsSun = vec3(xParam, yObs, zSun);',
-          'vec3 uv3CloudSun = vec3(xParam, yCloud, zSun);',
-          'vec3 fogMieSun = max(texture(mieInscatteringSum, uv3ObsSun).rgb - T_path * texture(mieInscatteringSum, uv3CloudSun).rgb, vec3(0.0));',
-          'vec3 fogRaySun = max(texture(rayleighInscatteringSum, uv3ObsSun).rgb - T_path * texture(rayleighInscatteringSum, uv3CloudSun).rgb, vec3(0.0));',
-          'float cosViewSun = dot(rayDirection, sunPosition);',
-          '// Soft-saturate the Mie phase peak on the viewer->cloud fog inscatter',
-          '// path. miePhaseFunction (Cornette-Shanks, g~0.76) peaks at ~50 at',
-          '// cos=1 (looking toward the sun), which produced the "arc light" /',
-          '// "edges glowing" behaviour at sunset where the short fog path',
-          '// multiplied by the unbounded peak overwhelmed cloud silhouettes.',
-          '// Soft form `x / (1 + x/CAP)` smoothly asymptotes to CAP=10 with',
-          '// no kink -- at cos=1 reduces ~50->8.3, at cos=0.9 reduces ~4.6->3.2,',
-          '// perpendicular angles unaffected. Hard min(x, 10) would create a',
-          '// visible ring at the cap transition.',
-          'float miePhaseSun = miePhaseFunction(cosViewSun);',
-          'float cappedMiePhaseSun = miePhaseSun / (1.0 + miePhaseSun * 0.1);',
-          '// Extra smoothstep gate on cloud-fog (in addition to sunHorizonFade^2):',
-          '// C++ horizonFade only zeros at sun 18 deg below horizon, so at nautical',
-          '// twilight (sun -6 deg to -10 deg) sunHorizonFade is still 0.4-0.7. Squared',
-          '// and times scatteringSunIntensity (default 20), the fog term gets a',
-          '// ~3-10x multiplier on dim-blue Rayleigh LUT values -- visible blue',
-          '// tint on cloud bodies even with sky still nearly black. The sky',
-          '// pass uses sunHorizonFade^2 unchanged because it SHOULD glow during',
-          "// astronomical twilight; clouds shouldn't pick up the same scatter",
-          "// since they're being viewed against an already-near-dark sky.",
-          '// Cuts fog at sun -6 deg (smoothstep -0.10 -> -0.02 in y units, ~ -5.7 deg -> -1.1 deg).',
-          'float fogGateSun = smoothstep(-0.10, -0.02, sunPosition.y);',
-          'vec3 fogSun = sunHorizonFade * sunHorizonFade * fogGateSun * scatteringSunIntensity * (cappedMiePhaseSun * fogMieSun + rayleighPhaseFunction(cosViewSun) * fogRaySun);',
-
-          '//Compute inscattering along viewer-to-cloud path for moon',
-          'float zMoon = parameterizationOfCosOfSourceZenithToZ(moonPosition.y);',
-          'vec3 uv3ObsMoon = vec3(xParam, yObs, zMoon);',
-          'vec3 uv3CloudMoon = vec3(xParam, yCloud, zMoon);',
-          'vec3 fogMieMoon = max(texture(mieInscatteringSum, uv3ObsMoon).rgb - T_path * texture(mieInscatteringSum, uv3CloudMoon).rgb, vec3(0.0));',
-          'vec3 fogRayMoon = max(texture(rayleighInscatteringSum, uv3ObsMoon).rgb - T_path * texture(rayleighInscatteringSum, uv3CloudMoon).rgb, vec3(0.0));',
-          'float cosViewMoon = dot(rayDirection, moonPosition);',
-          '// Same soft-cap as the sun path -- moonlight is dimmer overall but the',
-          '// forward Mie peak still produces a visible bright halo around the',
-          '// moon when looking through cloud fog at low altitude. Same fog gate',
-          '// as sun for symmetric behavior -- moon fog dies when moon is well',
-          '// below horizon rather than persisting via permissive C++ horizonFade.',
-          'float miePhaseMoon = miePhaseFunction(cosViewMoon);',
-          'float cappedMiePhaseMoon = miePhaseMoon / (1.0 + miePhaseMoon * 0.1);',
-          'float fogGateMoon = smoothstep(-0.10, -0.02, moonPosition.y);',
-          'vec3 fogMoon = moonHorizonFade * moonHorizonFade * fogGateMoon * scatteringMoonIntensity * moonLightColor * (cappedMiePhaseMoon * fogMieMoon + rayleighPhaseFunction(cosViewMoon) * fogRayMoon);',
-
-          'luminance += fogSun + fogMoon;',
-        '}',
-
-        '//No final * max(sunHorizonFade, moonHorizonFade): sun/moonSourceColor',
-        '//are already faded via sunCloudFade/moonCloudFade in main() (so direct +',
-        '//MS terms fade naturally), and fogSun/fogMoon carry their own ^2 fade.',
-        '//Multiplying again here produced double-fade (fade*fade for direct,',
-        '//fade^3 for fog) which collapsed twilight clouds to near-black before',
-        '//the sun had even crossed the horizon.',
-        'return vec4(luminance, 1.0 - rayTransmittance);',
+        'vec2 uv = 0.5 + 0.5 * direction.xz / ((1.0 + direction.y) * CLOUD_MAP_K);',
+        'return texture(cloudMap, uv);',
       '}',
     '#endif',
 
@@ -4083,9 +3901,82 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       'return intensityFader * intensityFader * sourceIntensity * (miePhaseFunction(cosOfAngleBetweenCameraPixelAndSource) * interpolatedMieScattering + rayleighPhaseFunction(cosOfAngleBetweenCameraPixelAndSource) * interpolatedRayleighScattering);',
     '}',
 
+    '//Tonemapper. SKY_TONEMAPPER must match the const of the same name in',
+    '//moon-and-sun-output.glsl (the sun and moon passes tonemap there)',
+    '//and FOG_SKY_TONEMAPPER in fog-pars-fragment.glsl (the scene fog).',
+    '//  0  AES filmic (Narkowicz fit) -- the old default. Its shoulder starts',
+    '//     early, so sunlit cloud tops and their shadow sides get squeezed together.',
+    '//  1  Khronos PBR Neutral (default) -- linear up to 0.76, then a soft shoulder that',
+    '//     keeps hue, so lit cloud tops stay white and their bases stay dark.',
+    '//  2  AgX (Troy Sobotka, minimal fit by bwrensch) -- desaturates the brightest',
+    '//     highlights towards white the way film does, rather than skewing their hue.',
+    'const int SKY_TONEMAPPER = 1;',
+
     '//Including this because someone removed this in a future version of THREE. Why?!',
     'vec3 MyAESFilmicToneMapping(vec3 color) {',
       'return clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);',
+    '}',
+
+    '//https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral',
+    'vec3 skyPBRNeutralToneMapping(vec3 color) {',
+      'const float startCompression = 0.8 - 0.04;',
+      'const float desaturation = 0.15;',
+      'float x = min(color.r, min(color.g, color.b));',
+      'float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;',
+      'color -= offset;',
+      'float peak = max(color.r, max(color.g, color.b));',
+      'if(peak < startCompression){',
+        'return color;',
+      '}',
+      'const float d = 1.0 - startCompression;',
+      'float newPeak = 1.0 - d * d / (peak + d - startCompression);',
+      'color *= newPeak / peak;',
+      'float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);',
+      'return mix(color, vec3(newPeak), g);',
+    '}',
+
+    '//https://iolite-engine.com/blog_posts/minimal_agx_implementation -- returns linear.',
+    'vec3 skyAgXToneMapping(vec3 color) {',
+      'const mat3 agxInset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,',
+        '0.0784335999999992, 0.878468636469772, 0.0784336,',
+        '0.0792237451477643, 0.0791661274605434, 0.879142973793104);',
+      'const mat3 agxOutset = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,',
+        '-0.0980208811401368, 1.15190312990417, -0.0980434501171241,',
+        '-0.0990297440797205, -0.0989611768448433, 1.15107367264116);',
+      'const float minEv = -12.47393;',
+      'const float maxEv = 4.026069;',
+      'vec3 v = agxInset * max(color, vec3(0.0));',
+      'v = (clamp(log2(max(v, vec3(1e-10))), minEv, maxEv) - minEv) / (maxEv - minEv);',
+      'vec3 v2 = v * v;',
+      'vec3 v4 = v2 * v2;',
+      'v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;',
+      'v = agxOutset * v;',
+      'return pow(max(v, vec3(0.0)), vec3(2.2));',
+    '}',
+
+    '//PBR Neutral maps mid grey (0.18) to 0.14, where AES gives 0.27. This was 1.7 to',
+    '//match AES at mid grey, but that was set while a black row in the transmittance',
+    '//table halved every cloud; with it fixed, 1.7 pushed sunlit cloud into the',
+    '//shoulder. At 1.0 the scene sits a little darker than AES and lit tops keep detail.',
+    'const float SKY_NEUTRAL_EXPOSURE = 1.0;',
+
+    '//Neutral has no toe: it only takes the smallest channel down, so a dark saturated',
+    '//colour keeps its dominant channel nearly linear, up to 3x brighter than under',
+    '//AES, whose toe crushed it. At night that lit the whole scene. So in the dark the',
+    '//curve hands back to AES, blending over this range of the brightest channel out.',
+    'const float SKY_NEUTRAL_TOE_START = 0.05;',
+    'const float SKY_NEUTRAL_TOE_END = 0.25;',
+
+    'vec3 skyToneMap(vec3 color) {',
+      'if(SKY_TONEMAPPER == 1){',
+        'vec3 neutral = clamp(skyPBRNeutralToneMapping(SKY_NEUTRAL_EXPOSURE * color), 0.0, 1.0);',
+        'float toe = smoothstep(SKY_NEUTRAL_TOE_START, SKY_NEUTRAL_TOE_END, max(neutral.r, max(neutral.g, neutral.b)));',
+        'return mix(MyAESFilmicToneMapping(color), neutral, toe);',
+      '}',
+      'if(SKY_TONEMAPPER == 2){',
+        'return clamp(skyAgXToneMapping(color), 0.0, 1.0);',
+      '}',
+      'return MyAESFilmicToneMapping(color);',
     '}',
 
     'void main(){',
@@ -4115,12 +4006,14 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       '#if($isMoonPass)',
         '//Get our lunar occlusion texel',
         'vec2 offsetUV = clamp(vUv * 4.0 - vec2(1.5), vec2(0.0), vec2(1.0));',
-        'vec4 lunarDiffuseTexel = texture(moonDiffuseMap, offsetUV);',
+        'vec4 lunarDiffuseTexel = texture(moonMaps, vec3(offsetUV, float(MOON_DIFFUSE_LAYER)));',
         'vec3 lunarDiffuseColor = lunarDiffuseTexel.rgb;',
       '#elif($isSunPass)',
-        '//Get our lunar occlusion texel in the frame of the sun',
+        '//The sun disk is drawn in this frame, so base-sun-partial reads offsetUV for its',
+        "//distance from the sun's center. It used to also sample the lunar diffuse map here for",
+        '//a lunarMask that nothing ever read, off a uniform SunRenderer never bound -- the',
+        '//eclipse silhouette comes from solarEclipseMap instead.',
         'vec2 offsetUV = clamp(vUv * 4.0 - vec2(1.5), vec2(0.0), vec2(1.0));',
-        'float lunarMask = texture(moonDiffuseMap, offsetUV).a;',
       '#endif',
 
       '//Atmosphere (We multiply the scattering sun intensity by vec3 to convert it to a vector)',
@@ -4135,57 +4028,119 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       'float airglowIntensity = 0.25 * (1.0 - 0.5 * moonHorizonFade);',
       'vec3 baseSkyLighting = airglowIntensity * SKY_BASELINE * transmittanceFade;',
 
+      'vec3 haloLighting = vec3(0.0);',
+      '#if($halosEnabled)',
+        '//Halos are sunlight (or moonlight) turned by ice crystals high in the sky, so they need',
+        '//the body to be lighting that ice. High cirrus stays lit a few degrees after the ground',
+        "//has gone dark, so each body's halo fades out between 3 degrees below the horizon and 1",
+        "//above. The light also reddens by the transmittance along the body's own direction, so a",
+        '//low sun makes a red sundog and a sun on the horizon hardly any.',
+        'float haloCosZenithX = parameterizationOfCosOfViewZenithToX(max(sunPosition.y, 0.0));',
+        'vec3 sunHaloLight = texture(transmittance, vec2(haloCosZenithX, uv2OfTransmittance.y)).rgb * smoothstep(-0.05, 0.02, sunPosition.y);',
+        'vec3 sunHalo = haloLookup(sphericalPosition, sunPosition, sunHaloGains) * sunHaloLight * scatteringSunIntensity * sunHorizonFade;',
+        '//Moon halos are close to colourless: the moon is dim enough that the eye is working',
+        '//with rods, which cannot see the colour of a halo.',
+        'vec3 moonHalo = haloLookup(sphericalPosition, moonPosition, moonHaloGains) * smoothstep(-0.05, 0.02, moonPosition.y) * scatteringMoonIntensity * moonLightColor * moonHorizonFade;',
+        'moonHalo = mix(vec3(dot(moonHalo, vec3(0.2126, 0.7152, 0.0722))), moonHalo, 0.25);',
+        'haloLighting = (sunHalo + moonHalo) * transmittanceFade * smoothstep(-0.05, 0.05, sphericalPosition.y);',
+      '#endif',
+
       '#if(!$isSunPass)',
-        'float starAndSkyExposureReduction = starsExposure - 10.0 * dot(LinearTosRGB(vec4(solarAtmosphericPass + lunarAtmosphericPass, 1.0)).rgb, intensityVector);',
+        '//Sky background washes stars out. What governs that is the RATIO of the sky',
+        '//to a dark moonless one expressed in MAGNITUDES -- the eye gives up roughly',
+        '//one magnitude of limiting stellar magnitude for each magnitude the',
+        '//background brightens. The previous form subtracted a linear multiple of an',
+        '//sRGB-encoded radiance, which is neither of those, and ran far too flat',
+        '//through the moonlit and twilight range: a gibbous moon over twilight took',
+        '//only 2.7 magnitudes off the limit where it should take nearer 6. That is',
+        '//why a moonlit sky still came out carrying a dense field of faint stars.',
+        '//',
+        '//Two properties worth keeping: on a genuinely moonless night there is no',
+        '//sun or moon scatter, the ratio is 1, the log is 0, and the dark-sky star',
+        '//field is left bit-for-bit unchanged; and at full daylight the curve lands',
+        '//within 0.1 magnitudes of where the old one did.',
+        'float skyLuminance = dot(solarAtmosphericPass + lunarAtmosphericPass, intensityVector);',
+        'float darkSkyReferenceLuminance = dot(0.25 * SKY_BASELINE, intensityVector);',
+
+        '//0.7525750 is 2.5 * log10(2), turning the log2 into magnitudes.',
+        'float skyBrightnessInMagnitudes = 0.7525750 * log2(1.0 + skyLuminance / darkSkyReferenceLuminance);',
+
+        '//Floor the washout at the original curve rather than replacing it. That',
+        '//curve grows exponentially in sky magnitude -- too flat under moonlight,',
+        '//but correctly brutal by daylight -- so keeping it as a lower bound means',
+        '//a bright sky is guaranteed to behave exactly as it always did, and the',
+        '//logarithmic term only adds washout down in the dim regime where the old',
+        '//one was too gentle.',
+        '//',
+        '//It also bounds how far the rate above can run away. At 0.7 the log term',
+        '//stops winning past a sky luminance near 0.11, so the legacy curve takes',
+        '//back over well before daylight no matter how the knob is set. Replacing',
+        '//the curve outright, with no such floor, is what emptied the sky.',
+        'float legacyWashout = 10.0 * dot(LinearTosRGB(vec4(solarAtmosphericPass + lunarAtmosphericPass, 1.0)).rgb, intensityVector);',
+        'float starAndSkyExposureReduction = starsExposure - max(legacyWashout, starSkyWashoutRate * skyBrightnessInMagnitudes);',
       '#endif',
 
       '//This stuff never shows up near our sun, so we can exclude it',
       '#if(!$isSunPass && !$isMeteringPass)',
         'vec3 galacticLighting = vec3(0.0);',
+
+        '#if($milkyWayEnabled)',
+          '//Built out here, not inside the horizon test below: it takes screen-space',
+          '//derivatives to pick its mip level, and those are only defined in uniform',
+          '//control flow.',
+          'MilkyWayLookup milkyWayData = milkyWayLookup(normalize(galacticCoordinates));',
+        '#endif',
+
         'if(vLocalPosition.y >= 0.0){',
           '//Get the stellar starting id data from the galactic cube map',
           'vec3 normalizedGalacticCoordinates = normalize(galacticCoordinates);',
           'vec4 starHashData = texture(starHashCubemap, normalizedGalacticCoordinates);',
 
+          "//The unpacked bits are a star's integer position in its tier, and they always were.",
+          '//They used to be divided by one less than the tier width and handed to texture(),',
+          '//which under NearestFilter lands on texel i for every i -- so a texelFetch on the',
+          '//index itself reads exactly the same texel, and it keeps reading it now that the',
+          '//three tiers share layers sized to the largest of them.',
+
           '//Red',
           'float scaledBits = starHashData.r * 255.0;',
           'float leftBits = floor(scaledBits / 2.0);',
-          'float starXCoordinate = leftBits / 127.0; //Dim Star',
+          'float starXIndex = leftBits; //Dim Star',
           'float rightBits = scaledBits - leftBits * 2.0;',
 
           '//Green',
           'scaledBits = starHashData.g * 255.0;',
           'leftBits = floor(scaledBits / 8.0);',
-          'float starYCoordinate = (rightBits + leftBits * 2.0) / 63.0; //Dim Star',
+          'float starYIndex = rightBits + leftBits * 2.0; //Dim Star',
           'rightBits = scaledBits - leftBits * 8.0;',
 
           '//Add the dim stars lighting',
-          'vec4 starData = texture(dimStarData, vec2(starXCoordinate, starYCoordinate));',
-          'galacticLighting = max(drawStarLight(starData, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
+          'vec4 starDatum = texelFetch(starData, ivec3(int(starXIndex), int(starYIndex), DIM_STAR_LAYER), 0);',
+          'galacticLighting = max(drawStarLight(starDatum, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
 
           '//Blue',
           'scaledBits = starHashData.b * 255.0;',
           'leftBits = floor(scaledBits / 64.0);',
-          'starXCoordinate = (rightBits + leftBits * 8.0) / 31.0; //Medium Star',
+          'starXIndex = rightBits + leftBits * 8.0; //Medium Star',
           'rightBits = scaledBits - leftBits * 64.0;',
           'leftBits = floor(rightBits / 2.0);',
-          'starYCoordinate = (leftBits  / 31.0); //Medium Star',
+          'starYIndex = leftBits; //Medium Star',
 
           '//Add the medium stars lighting',
-          'starData = texture(medStarData, vec2(starXCoordinate, starYCoordinate));',
-          'galacticLighting += max(drawStarLight(starData, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
+          'starDatum = texelFetch(starData, ivec3(int(starXIndex), int(starYIndex), MED_STAR_LAYER), 0);',
+          'galacticLighting += max(drawStarLight(starDatum, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
 
           '//Alpha',
           'scaledBits = starHashData.a * 255.0;',
           'leftBits = floor(scaledBits / 32.0);',
-          'starXCoordinate = leftBits / 7.0;',
+          'starXIndex = leftBits;',
           'rightBits = scaledBits - leftBits * 32.0;',
           'leftBits = floor(rightBits / 4.0);',
-          'starYCoordinate = leftBits  / 7.0;',
+          'starYIndex = leftBits;',
 
           '//Add the bright stars lighting',
-          'starData = texture(brightStarData, vec2(starXCoordinate, starYCoordinate));',
-          'galacticLighting += max(drawStarLight(starData, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
+          'starDatum = texelFetch(starData, ivec3(int(starXIndex), int(starYIndex), BRIGHT_STAR_LAYER), 0);',
+          'galacticLighting += max(drawStarLight(starDatum, normalizedGalacticCoordinates, sphericalPosition, starAndSkyExposureReduction), 0.0);',
 
           '//Check our distance from each of the four primary planets',
           'galacticLighting += max(drawPlanetLight(mercuryColor, mercuryBrightness, mercuryPosition, sphericalPosition, starAndSkyExposureReduction), 0.0);',
@@ -4193,7 +4148,22 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
           'galacticLighting += max(drawPlanetLight(marsColor, marsBrightness, marsPosition, sphericalPosition, starAndSkyExposureReduction), 0.0);',
           'galacticLighting += max(drawPlanetLight(jupiterColor, jupiterBrightness, jupiterPosition, sphericalPosition, starAndSkyExposureReduction), 0.0);',
           'galacticLighting += max(drawPlanetLight(saturnColor, saturnBrightness, saturnPosition, sphericalPosition, starAndSkyExposureReduction), 0.0);',
+
           'galacticLighting = sRGBToLinear(vec4(galacticLighting, 1.0)).rgb;',
+
+          '#if($milkyWayEnabled)',
+            '//Converted on its own and added in LINEAR space rather than folded into',
+            '//the accumulator above. sRGB->linear is convex, so a diffuse pedestal',
+            "//sitting under a star lands that star's own delta on a far steeper part",
+            '//of the curve: measured, faint-star wings that used to fade to black',
+            '//came back 2x to 5x brighter across the band, turning every star into a',
+            '//fuzzy dot. Two independent emitters belong added in radiance anyway.',
+            '//',
+            '//The band itself is untouched by this move -- wherever there is no star',
+            '//under it, converting the sum and summing the conversions are the same',
+            '//number. Only the star cross-term goes away, which is the bug.',
+            'galacticLighting += sRGBToLinear(vec4(max(drawMilkyWay(milkyWayData, starAndSkyExposureReduction), 0.0), 1.0)).rgb;',
+          '#endif',
         '}',
       '#elif($isMeteringPass)',
         'vec3 galacticLighting = vec3(0.0);',
@@ -4202,7 +4172,7 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       'vec3 auroraLighting = vec3(0.0);',
       '#if($auroraEnabled)',
         '//Add aurora lighting if it exists',
-        'auroraLighting = auroraRayMarchPass(vec3(0.0, RADIUS_OF_EARTH, 0.0), sphericalPosition, starAndSkyExposureReduction);',
+        'auroraLighting = sampleAuroraMap(sphericalPosition, darkSkyReferenceLuminance);',
         '//Aurora emits at 100-600 km altitude -- well above the bulk of the',
         '//atmosphere -- so applying the full ground-to-TOA transmittance here is',
         '//technically over-counting Mie attenuation (Mie is low-altitude). In',
@@ -4212,75 +4182,45 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
       '#endif',
 
       '#if(!$isSunPass)',
-        '//Apply the transmittance function to all of our light sources',
-        'galacticLighting = galacticLighting * transmittanceFade;',
+        '//Apply the transmittance function to all of our light sources, and take the',
+        '//stars, planets and Milky Way out of the sky entirely once the sun is up.',
+        'float starDaylightFade = 1.0 - smoothstep(starDaylightCutoffFade, 1.0, sunHorizonFade);',
+        'galacticLighting = galacticLighting * transmittanceFade * starDaylightFade;',
       '#endif',
 
-      '//Calculate the impact of clouds on the scene',
-      '//These should be pulled out into uniforms that are determined by the initial parameters',
+      '//Clouds are marched once per frame into a direction indexed map by',
+      '//CloudRenderer (see cloud-march.glsl), so every pass that shows the sky -- this',
+      '//dome, the sun and the moon targets, both eyes in VR -- just looks them up.',
       '#if(!$isMeteringPass && $cloudsEnabled)',
-        '//Cloud-illumination strength uses CLOUD-LOCAL horizon, not world horizon.',
-        '//A cloud at altitude h has its horizon dipped below the world horizon by',
-        '//sqrt(2h/R_earth) (small-angle approximation). For default 1000-2500m',
-        '//clouds the dip is ~1.34deg; for 10km cirrus, ~3.2deg. So a moon at',
-        '//-2deg world-elevation is still fully above a 10km cirrus local horizon',
-        '//and should be lighting it even though it appears to be below horizon',
-        '//from the ground observer perspective. The previous sunPosition.y-based',
-        '//fade got this wrong (clouds went dark as soon as the light source',
-        '//crossed the world horizon, regardless of cloud altitude).',
-        '//',
-        '//Above the cloud local horizon: full intensity (clouds are 3D',
-        '//scatterers, not flat surfaces, so no Lambert cosine). Below: smoothstep',
-        '//fades over a ~5.7deg band so the transition is soft. The atmospheric',
-        '//transmittance LUT inside the marcher still reddens the light at low',
-        '//sun, so sunset color comes through correctly without needing fade',
-        '//gymnastics here. The marcher 0.001 scale is halved to 0.0005 to',
-        '//compensate for losing Lambert (which was eating ~half the brightness',
-        '//at typical daytime sun elevations).',
-        'float cloudMidHeightKm = (cloudStartHeight + cloudEndHeight) * 0.0005;',
-        'float cloudHorizonDip = sqrt(2.0 * cloudMidHeightKm / RADIUS_OF_EARTH);',
-        'float effectiveSunY = sunPosition.y + cloudHorizonDip;',
-        'float effectiveMoonY = moonPosition.y + cloudHorizonDip;',
-        'float sunCloudFade = smoothstep(-0.1, 0.05, effectiveSunY);',
-        'float moonCloudFade = smoothstep(-0.1, 0.05, effectiveMoonY);',
-
-        '//Pre-transmittance source colors. Pass these into the cloud marcher',
-        '//unmodified -- the marcher re-applies atmospheric transmittance',
-        '//per-cloud-sample (which is the physically correct place since each',
-        '//cloud sample is at a different altitude with a different path length',
-        '//to the sun/moon).',
-        'vec3 sunSourceColor = scatteringSunIntensity * vec3(1.0) * sunCloudFade;',
-        'vec3 moonSourceColor = 0.3 * scatteringMoonIntensity * moonLightColor * moonCloudFade;',
-
-        '//Pass BOTH sun and moon source colors into the marcher. The previous',
-        '//dominant-light-selection here picked one source by total post-transmittance',
-        '//luminance, which produced a hard switch at the crossover (sun ~3 deg below',
-        '//horizon): cone shadow direction flipped, phase function flipped, bright',
-        '//sides of clouds swapped instantly. The marcher now sums both light paths',
-        "//per step, with adaptive skip when one source's color is zero (mid-day",
-        '//skips moon, deep night skips sun, only ~30 min of twilight runs both).',
-
-        '//atmosphericFog param is unused - atmospheric perspective is now computed',
-        '//inside the ray marcher using the Elek/Chalmers LUT subtraction method',
-        'vec4 cloudLighting = cloudRayMarcher(vec3(vWorldPosition.x, RADIUS_OF_EARTH * 1000.0 + clamp(cameraHeight * 1000.0 + vWorldPosition.y, 0.0, ATMOSPHERE_HEIGHT), vWorldPosition.z), sphericalPosition, 0.0, sunSourceColor, moonSourceColor, vec3(0.0));',
+        'vec4 cloudLighting = sampleCloudMap(sphericalPosition);',
       '#endif',
 
       '//Sun and Moon layers',
       '#if($isSunPass)',
-        'vec3 combinedPass = lunarAtmosphericPass + solarAtmosphericPass + baseSkyLighting;',
+        "//The sun quad carries ONLY the sun's own light (disc + bloom). The sky, its",
+        '//inscattering, halos and the moon are already drawn by the main sky pass, and the',
+        '//quad is added on top of that, so re-rendering them here would double-count the',
+        '//sky and plate it over the real one.',
+        'vec3 combinedPass = vec3(0.0);',
 
         '$draw_sun_pass',
 
         '//Combine the cloud lights',
         '#if($cloudsEnabled)',
-          'combinedPass = mix((combinedPass + sunTexel), cloudLighting.rgb, cloudLighting.a);',
+          '//Clouds occlude the sun but add no light of their own here (the main pass draws them)',
+          'combinedPass = (combinedPass + sunTexel) * (1.0 - cloudLighting.a);',
         '#else',
           'combinedPass = combinedPass + sunTexel;',
         '#endif',
 
+        '//The corona rides in alpha past the bloom stage; clouds still occlude it',
+        'float coronaOut = coronaTexel;',
+        '#if($cloudsEnabled)',
+          'coronaOut *= (1.0 - cloudLighting.a);',
+        '#endif',
         '//Leave in linear HDR for bloom - tonemapping happens in the output shader',
       '#elif($isMoonPass)',
-        'vec3 combinedPass = lunarAtmosphericPass + solarAtmosphericPass + baseSkyLighting;',
+        'vec3 combinedPass = lunarAtmosphericPass + solarAtmosphericPass + baseSkyLighting + haloLighting;',
         'vec3 earthsShadow = getLunarEcclipseShadow(sphericalPosition);',
 
         '$draw_moon_pass',
@@ -4294,7 +4234,7 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
 
         '//Combine the cloud lights',
         '#if($cloudsEnabled)',
-          'combinedPass = mix(combinedPass, cloudLighting.rgb, cloudLighting.a);',
+          'combinedPass = combinedPass * (1.0 - cloudLighting.a) + cloudLighting.rgb;',
         '#endif',
 
         '//Leave in linear HDR for bloom - tonemapping happens in the output shader',
@@ -4314,10 +4254,12 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         'float intensityPass = (0.3 * intensityPassColors.r + 0.59 * intensityPassColors.g + 0.11 * intensityPassColors.b) * circularMask;',
 
         '//And bring it back to the normal sRGB afterwards afterwards',
-        'combinedPass = LinearTosRGB(vec4(MyAESFilmicToneMapping(combinedPass), 1.0)).rgb;',
+        'combinedPass = LinearTosRGB(vec4(skyToneMap(combinedPass), 1.0)).rgb;',
       '#else',
         '//Regular atmospheric pass',
-        'vec3 combinedPass = lunarAtmosphericPass + solarAtmosphericPass + galacticLighting + baseSkyLighting;',
+        '//Halos go in before the clouds, so thick cloud in front of them hides them, as it does',
+        '//in the real sky.',
+        'vec3 combinedPass = lunarAtmosphericPass + solarAtmosphericPass + galacticLighting + baseSkyLighting + haloLighting;',
 
         '#if($auroraEnabled)',
           'combinedPass = combinedPass + auroraLighting;',
@@ -4325,11 +4267,11 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
 
         '//Combine the cloud lights',
         '#if($cloudsEnabled)',
-          'combinedPass = mix(combinedPass, cloudLighting.rgb, cloudLighting.a);',
+          'combinedPass = combinedPass * (1.0 - cloudLighting.a) + cloudLighting.rgb;',
         '#endif',
 
         '//And bring it back to the normal sRGB afterwards afterwards',
-        'combinedPass = LinearTosRGB(vec4(MyAESFilmicToneMapping(combinedPass), 1.0)).rgb;',
+        'combinedPass = LinearTosRGB(vec4(skyToneMap(combinedPass), 1.0)).rgb;',
 
         '//Now apply the blue noise',
         '//Use golden ratio for quasi-random temporal offset (R2 sequence)',
@@ -4346,7 +4288,11 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         'gl_FragColor = vec4(combinedPass, intensityPass);',
       '#else',
         '//Triangular Blue Noise Dithering Pass',
+        '#if($isSunPass)',
+          'gl_FragColor = vec4(combinedPass, coronaOut);',
+        '#else',
         'gl_FragColor = vec4(combinedPass, 1.0);',
+        '#endif',
       '#endif',
     '}',
     ];
@@ -4413,6 +4359,31 @@ StarrySky.Materials.Atmosphere.atmosphereShader = {
         updatedGLSL = updatedGLSL.replace(/\$cloudsEnabled/g, '0');
       }
 
+      //The Milky Way chunk is only injected when it is switched on, so a
+      //disabled band costs no samplers and no shader instructions at all.
+      if(milkyWayEnabled && !meteringCode){
+        updatedGLSL = updatedGLSL.replace(/\$milkyWayEnabled/g, '1');
+        updatedGLSL = updatedGLSL.replace(/\$milkyWayFunctions/g, StarrySky.Materials.Stars.milkyWay.partialFragmentShader);
+      }
+      else{
+        updatedGLSL = updatedGLSL.replace(/\$milkyWayEnabled/g, '0');
+        updatedGLSL = updatedGLSL.replace(/\$milkyWayFunctions/g, '');
+      }
+
+      //Same story for the halos: the chunk and its samplers only exist when they are on.
+      if(halosEnabled){
+        const haloChunk = StarrySky.Materials.Halos.haloFunctions.partialFragmentShader
+          .replace(/\$haloThetaMax/g, (haloAtlas.thetaMaxDegrees * Math.PI / 180.0).toFixed(16))
+          .replace(/\$haloElevationStep/g, (haloAtlas.elevationStepDegrees * Math.PI / 180.0).toFixed(16))
+          .replace(/\$haloElevationLayers/g, haloAtlas.elevationLayers.toFixed(0));
+        updatedGLSL = updatedGLSL.replace(/\$halosEnabled/g, '1');
+        updatedGLSL = updatedGLSL.replace(/\$haloFunctions/g, haloChunk);
+      }
+      else{
+        updatedGLSL = updatedGLSL.replace(/\$halosEnabled/g, '0');
+        updatedGLSL = updatedGLSL.replace(/\$haloFunctions/g, '');
+      }
+
       updatedLines.push(updatedGLSL);
     }
 
@@ -4455,9 +4426,81 @@ StarrySky.Materials.Postprocessing.moonAndSunOutput = {
       'return y;',
     '}',
 
+    '//Tonemapper. SKY_TONEMAPPER must match the const of the same name in',
+    '//atmosphere-pass.glsl, and FOG_SKY_TONEMAPPER in fog-pars-fragment.glsl.',
+    '//  0  AES filmic (Narkowicz fit) -- the old default. Its shoulder starts',
+    '//     early, so sunlit cloud tops and their shadow sides get squeezed together.',
+    '//  1  Khronos PBR Neutral (default) -- linear up to 0.76, then a soft shoulder that',
+    '//     keeps hue, so lit cloud tops stay white and their bases stay dark.',
+    '//  2  AgX (Troy Sobotka, minimal fit by bwrensch) -- desaturates the brightest',
+    '//     highlights towards white the way film does, rather than skewing their hue.',
+    'const int SKY_TONEMAPPER = 1;',
+
     '//Including this because someone removed this in a future version of THREE. Why?!',
     'vec3 MyAESFilmicToneMapping(vec3 color) {',
       'return clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);',
+    '}',
+
+    '//https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral',
+    'vec3 skyPBRNeutralToneMapping(vec3 color) {',
+      'const float startCompression = 0.8 - 0.04;',
+      'const float desaturation = 0.15;',
+      'float x = min(color.r, min(color.g, color.b));',
+      'float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;',
+      'color -= offset;',
+      'float peak = max(color.r, max(color.g, color.b));',
+      'if(peak < startCompression){',
+        'return color;',
+      '}',
+      'const float d = 1.0 - startCompression;',
+      'float newPeak = 1.0 - d * d / (peak + d - startCompression);',
+      'color *= newPeak / peak;',
+      'float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);',
+      'return mix(color, vec3(newPeak), g);',
+    '}',
+
+    '//https://iolite-engine.com/blog_posts/minimal_agx_implementation -- returns linear.',
+    'vec3 skyAgXToneMapping(vec3 color) {',
+      'const mat3 agxInset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,',
+        '0.0784335999999992, 0.878468636469772, 0.0784336,',
+        '0.0792237451477643, 0.0791661274605434, 0.879142973793104);',
+      'const mat3 agxOutset = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,',
+        '-0.0980208811401368, 1.15190312990417, -0.0980434501171241,',
+        '-0.0990297440797205, -0.0989611768448433, 1.15107367264116);',
+      'const float minEv = -12.47393;',
+      'const float maxEv = 4.026069;',
+      'vec3 v = agxInset * max(color, vec3(0.0));',
+      'v = (clamp(log2(max(v, vec3(1e-10))), minEv, maxEv) - minEv) / (maxEv - minEv);',
+      'vec3 v2 = v * v;',
+      'vec3 v4 = v2 * v2;',
+      'v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;',
+      'v = agxOutset * v;',
+      'return pow(max(v, vec3(0.0)), vec3(2.2));',
+    '}',
+
+    '//PBR Neutral maps mid grey (0.18) to 0.14, where AES gives 0.27. This was 1.7 to',
+    '//match AES at mid grey, but that was set while a black row in the transmittance',
+    '//table halved every cloud; with it fixed, 1.7 pushed sunlit cloud into the',
+    '//shoulder. At 1.0 the scene sits a little darker than AES and lit tops keep detail.',
+    'const float SKY_NEUTRAL_EXPOSURE = 1.0;',
+
+    '//Neutral has no toe: it only takes the smallest channel down, so a dark saturated',
+    '//colour keeps its dominant channel nearly linear, up to 3x brighter than under',
+    '//AES, whose toe crushed it. At night that lit the whole scene. So in the dark the',
+    '//curve hands back to AES, blending over this range of the brightest channel out.',
+    'const float SKY_NEUTRAL_TOE_START = 0.05;',
+    'const float SKY_NEUTRAL_TOE_END = 0.25;',
+
+    'vec3 skyToneMap(vec3 color) {',
+      'if(SKY_TONEMAPPER == 1){',
+        'vec3 neutral = clamp(skyPBRNeutralToneMapping(SKY_NEUTRAL_EXPOSURE * color), 0.0, 1.0);',
+        'float toe = smoothstep(SKY_NEUTRAL_TOE_START, SKY_NEUTRAL_TOE_END, max(neutral.r, max(neutral.g, neutral.b)));',
+        'return mix(MyAESFilmicToneMapping(color), neutral, toe);',
+      '}',
+      'if(SKY_TONEMAPPER == 2){',
+        'return clamp(skyAgXToneMapping(color), 0.0, 1.0);',
+      '}',
+      'return MyAESFilmicToneMapping(color);',
     '}',
 
     'vec3 LinearTosRGB(vec3 value) {',
@@ -4467,11 +4510,25 @@ StarrySky.Materials.Postprocessing.moonAndSunOutput = {
     'void main(){',
       'float distanceFromCenter = distance(vUv, vec2(0.5));',
       'float falloffDisk = clamp(smoothstep(0.0, 1.0, (sqrtOfOneHalf - min(distanceFromCenter * 2.7 - 0.8, 1.0))), 0.0, 1.0);',
-      'vec3 combinedPass = texture(outputImage, vUv).rgb;',
-      '#ifdef HDR_INPUT',
-        'combinedPass = LinearTosRGB(MyAESFilmicToneMapping(combinedPass));',
+      'vec4 outputTexel = texture(outputImage, vUv);',
+      'vec3 combinedPass = outputTexel.rgb;',
+      '#ifdef SUN_ADDITIVE',
+        '//The corona was carried in alpha so it skips the bloom blur, which would drown it',
+        '//in the glare of the disc. Add it back here, still in linear HDR, before tonemapping.',
+        'combinedPass += vec3(outputTexel.a);',
       '#endif',
+      '#ifdef HDR_INPUT',
+        'combinedPass = LinearTosRGB(skyToneMap(combinedPass));',
+      '#endif',
+    '#ifdef SUN_ADDITIVE',
+      "//The sun quad holds only the sun's own light, so it is ADDED to the sky (blend",
+      '//One, One) rather than alpha blended over it: the sun can only brighten the sky,',
+      '//and the faint bloom tail never plates over it. Colour is premultiplied by the',
+      '//edge falloff.',
+      'gl_FragColor = vec4(combinedPass * falloffDisk, falloffDisk);',
+    '#else',
       'gl_FragColor = vec4(combinedPass, falloffDisk);',
+    '#endif',
     '}',
   ].join('\n'),
   vertexShader: [
@@ -4509,6 +4566,9 @@ StarrySky.Materials.Sun.baseSunPartial = {
     '//We also fade out our quad towards the edge to reduce the visibility of sharp',
     '//edges.',
     'vec3 sunTexel = vec3(0.0);',
+    '//The corona is kept OUT of sunTexel: it is carried in the alpha channel, skips the bloom',
+    '//stage and is added back after it in the output shader.',
+    'float coronaTexel = 0.0;',
     'if(vLocalPosition.y >= 0.0){',
       'float pixelDistanceFromSun = distance(offsetUV, vec2(0.5));',
 
@@ -4523,12 +4583,30 @@ StarrySky.Materials.Sun.baseSunPartial = {
       'float mu = sqrt(clamp(1.0 - rOverR * rOverR, 0.0, 1.0));',
       'vec3 limbDarkening = ac1 + ac2 * mu + 2.0 * ac3 * mu * mu;',
 
+      '//The chromatic part of limb darkening is only visible when the sun is',
+      '//reddened by the atmosphere. At midday the HDR disc clips to white in the',
+      '//center while the limb stays orange, which shows up as a ring. Fade the',
+      '//colour difference in with atmospheric reddening (blue/red transmittance),',
+      '//keeping only the achromatic (green) darkening at midday.',
+      'float sunsetAmount = 1.0 - smoothstep(0.35, 0.85, transmittanceFade.b / max(transmittanceFade.r, 0.0001));',
+      'sunsetAmount *= sunsetAmount; //keep the chromatic limb off until the sun is properly reddened',
+      'limbDarkening = mix(vec3(limbDarkening.g), limbDarkening, sunsetAmount);',
+
       '//Apply transmittance to our sun disk direct lighting',
       'vec3 normalizedWorldPosition = normalize(vLocalPosition);',
       'vec3 vectorBetweenMoonAndPixel = normalizedWorldPosition - moonPosition;',
       'float distanceBetweenPixelAndMoon = length(vectorBetweenMoonAndPixel);',
-      'sunTexel = (3.0 * sundisk * sunDiskIntensity * limbDarkening + 2.0 * texture2D(solarEclipseMap, vUv * 1.9 - vec2(0.45)).r) * transmittanceFade;',
-      'sunTexel *= smoothstep(0.97 * moonRadius, moonRadius, distanceBetweenPixelAndMoon);',
+      '//The corona/flare texture should only show when the moon is (nearly) covering',
+      '//the sun, not behind the sun disc at midday. Gate it by sun-moon separation.',
+      'float sunMoonSeparation = distance(sunPosition, moonPosition);',
+      'float coronaVisibility = 1.0 - smoothstep(0.1 * moonRadius, 0.8 * moonRadius, sunMoonSeparation);',
+      'coronaVisibility *= coronaVisibility;',
+
+      'sunTexel = 3.0 * sundisk * sunDiskIntensity * limbDarkening * transmittanceFade;',
+      'coronaTexel = 0.2 * coronaVisibility * texture2D(solarEclipseMap, vUv * 1.9 - vec2(0.45)).r * dot(transmittanceFade, intensityVector);',
+      'float moonOcclusion = smoothstep(0.97 * moonRadius, moonRadius, distanceBetweenPixelAndMoon);',
+      'sunTexel *= moonOcclusion;',
+      'coronaTexel *= moonOcclusion;',
     '}',
     ];
 
@@ -4580,15 +4658,15 @@ StarrySky.Materials.Moon.baseMoonPartial = {
     '//be our sun position in the sky.',
     'vec3 moonTexel = vec3(0.0);',
     'if(vLocalPosition.y >= 0.0){',
-      'vec3 texelNormal = normalize(2.0 * texture2D(moonNormalMap, offsetUV).rgb - 1.0);',
+      'vec3 texelNormal = normalize(2.0 * texture(moonMaps, vec3(offsetUV, float(MOON_NORMAL_LAYER))).rgb - 1.0);',
 
       '//Lunar surface roughness from https://sos.noaa.gov/datasets/moon-surface-roughness/',
-      'float moonRoughnessTexel = piOver2 - (1.0 - texture2D(moonRoughnessMap, offsetUV).r);',
+      'float moonRoughnessTexel = piOver2 - (1.0 - texture(moonMaps, vec3(offsetUV, float(MOON_ROUGHNESS_LAYER))).r);',
 
       '//Implmentatation of the Ambient Appeture Lighting Equation',
       'float sunArea = pi * sunRadius * sunRadius;',
-      'float apertureRadius = acos(1.0 - texture2D(moonApertureSizeMap, offsetUV).r);',
-      'vec3 apertureOrientation = normalize(2.0 * texture2D(moonApertureOrientationMap, offsetUV).rgb - 1.0);',
+      'float apertureRadius = acos(1.0 - texture(moonMaps, vec3(offsetUV, float(MOON_APERTURE_SIZE_LAYER))).r);',
+      'vec3 apertureOrientation = normalize(2.0 * texture(moonMaps, vec3(offsetUV, float(MOON_APERTURE_ORIENTATION_LAYER))).rgb - 1.0);',
       'float apertureToSunHaversineDistance = acos(dot(apertureOrientation, tangentSpaceSunLightDirection));',
 
       'float observableSunFraction;',
@@ -4758,6 +4836,238 @@ StarrySky.Materials.Stars.starDataMap = {
   ].join('\n')
 }
 
+//This is not your usual file, instead it is a kind of fragment file that contains
+//a partial glsl fragment file with the functions that draw the Milky Way. It gets
+//injected into atmosphere-pass.glsl at the $milkyWayFunctions token, so it is
+//never compiled on its own and has no uniforms of its own -- they are declared
+//in atmosphere-pass.glsl and created by the atmosphereShader uniforms factory.
+StarrySky.Materials.Stars.milkyWay = {
+  partialFragmentShader: [
+    '//Draws the diffuse galactic band -- the unresolved starlight of the Milky Way,',
+    '//carved by interstellar dust. Two equirectangular textures in galactic',
+    '//coordinates: milkyWayEmissionMap (galpy MWPotential2014 line-of-sight density',
+    '//integration) and milkyWayAbsorptionMap (SFD-98 dust reddening). Both are',
+    '//regeneratable from src/python/milky-way-mapper/.',
+    '//',
+    '//This chunk is injected into atmosphere-pass.glsl, so every name here is',
+    '//prefixed to avoid colliding with the 1200 lines it lands in.',
+
+    '//The maps run galactic longitude DECREASING left to right (l=+180 at the left',
+    '//edge, l=0 dead center, l=-180 at the right edge) with the north galactic pole',
+    '//on row 0. See src/python/milky-way-mapper/README.md.',
+    'const float MILKY_WAY_ONE_OVER_PI = 0.3183098861837907;',
+    'const float MILKY_WAY_ONE_OVER_TWO_PI = 0.15915494309189535;',
+
+    '//Longitude of the north celestial pole in galactic coordinates, 122.93192',
+    '//degrees. See the derivation in milkyWayGalacticUV below.',
+    'const float MILKY_WAY_L_NCP = 2.145566749;',
+
+    '//Reference apparent magnitude the band is exposed at. Feeding this through the',
+    '//same Pogson ratio the stars use is what locks the Milky Way to the dim stars:',
+    '//it brightens and washes out with them, through every exposure change, with no',
+    '//separate fade logic to keep in sync. Lower is brighter.',
+    'const float MILKY_WAY_REFERENCE_MAGNITUDE = 5.0;',
+
+    '//Grey-blue of the scotopic (dark-adapted) response -- the band is well below',
+    '//the cone threshold, so it reads as a desaturated blue-grey rather than the',
+    '//warm 5000K its stars actually emit at. Ratios only; the magnitude comes from',
+    '//the exposure above.',
+    'const vec3 MILKY_WAY_SCOTOPIC_COLOR = vec3(0.5555555, 0.7777778, 1.0);',
+
+    '//Per-channel dust extinction, split into a physical part and a tuning part.',
+    '//',
+    '//The ratios come from the standard interstellar extinction curve: relative to',
+    '//E(B-V), A_B is about 4.1, A_V about 3.1 and A_R about 2.3, which normalized',
+    '//to V gives the vector below. Blue is extinguished hardest, so dust lanes do',
+    '//not just darken, they warm -- which is what makes the Great Rift read as dust',
+    '//rather than as a hole cut in the band.',
+    'const vec3 MILKY_WAY_EXTINCTION_RATIO = vec3(0.742, 1.0, 1.323);',
+
+    '//Overall optical depth. This one is a tuning constant, not a physical one: the',
+    '//absorption map stores a log-normalized value rather than true E(B-V), so',
+    '//there is no principled conversion. Measured over the band (emission > 0.35,',
+    '//3.8% of the sky, median stored absorption 0.53) a strength of 0.75 keeps the',
+    '//band blue-grey at a red-to-blue ratio near 0.69 while still swinging the',
+    '//saturated lanes warm by about 1.5x. At 2.0 -- the value implied by the',
+    '//upstream shader -- the median dust washes the color out to a near-neutral',
+    '//0.90 and the scotopic tint stops reading at all.',
+    'const float MILKY_WAY_EXTINCTION_STRENGTH = 0.75;',
+
+    '//Recovers true galactic (l, b) from the galacticCoordinates varying and turns',
+    '//it into a texture lookup.',
+    '//',
+    '//The varying is not built with the standard formula. vertex.glsl computes an',
+    '//atan2 term without the leading l_NCP term, so what it carries is',
+    '//',
+    '//  gc = (cos(b) * cos(A), -sin(b), cos(b) * sin(A))   where A = l_NCP - l',
+    '//',
+    '//That mirrored frame is self-consistent for the star cubemap, which was baked',
+    '//with the same formula, but these textures are in true galactic coordinates',
+    '//and have to be un-mirrored. Inverting is exact:',
+    '//',
+    '//  b = asin(-gc.y)',
+    '//  A = atan2(gc.z, gc.x)',
+    '//  l = l_NCP - A',
+    '//',
+    '//Verified against the galactic center, the anticenter, l=90 and the north',
+    '//galactic pole -- all recover to better than a hundredth of a degree.',
+    'vec2 milkyWayGalacticUV(vec3 galacticSphericalPosition){',
+      'float galacticLatitude = asin(clamp(-galacticSphericalPosition.y, -1.0, 1.0));',
+      'float nodeAngle = atan(galacticSphericalPosition.z, galacticSphericalPosition.x);',
+      'float galacticLongitude = MILKY_WAY_L_NCP - nodeAngle;',
+
+      '//Longitude decreases left to right, so u runs against l. fract() carries the',
+      '//wrap, and the sampler repeats in S to make the seam at l=180 invisible.',
+      'float u = fract(0.5 - galacticLongitude * MILKY_WAY_ONE_OVER_TWO_PI);',
+
+      '//Three.js flips textures on upload by default, so v=1 samples image row 0,',
+      '//which is b=+90.',
+      'float v = 0.5 + galacticLatitude * MILKY_WAY_ONE_OVER_PI;',
+
+      'return vec2(u, v);',
+    '}',
+
+    '//The texture coordinate plus the screen-space gradient to sample it with.',
+    'struct MilkyWayLookup {',
+      'vec2 uv;',
+      'vec2 uvDx;',
+      'vec2 uvDy;',
+    '};',
+
+    '//Builds the lookup, correcting the gradient across the l=180 seam.',
+    '//',
+    '//u wraps there, and fract() turns that wrap into a hard jump from 1 to 0',
+    '//inside a single pixel quad. The hardware picks its mip level from the',
+    '//screen-space derivative of the texture coordinate, so at that jump it sees a',
+    '//derivative of nearly a whole texture width and drops to the 1x1 mip -- which',
+    "//paints a hairline of the map's average color straight down the l=180",
+    '//meridian. The map averages about 0.117 in emission against roughly 0.075 for',
+    '//off-band sky, so the seam reads about 25% too bright: faint, but a dead',
+    '//straight line across the sky is exactly the sort of thing the eye locks onto.',
+    '//',
+    '//Subtracting the nearest integer removes that +/-1 wrap from the gradient and',
+    '//leaves it untouched everywhere else, so textureGrad lands on the right mip on',
+    '//both sides of the seam and keeps anisotropic filtering working.',
+    '//',
+    '//dFdx/dFdy are only defined in uniform control flow, so this is called from',
+    '//atmosphere-pass.glsl *before* the horizon test rather than from inside it.',
+    'MilkyWayLookup milkyWayLookup(vec3 galacticSphericalPosition){',
+      'vec2 uv = milkyWayGalacticUV(galacticSphericalPosition);',
+
+      'vec2 uvDx = dFdx(uv);',
+      'vec2 uvDy = dFdy(uv);',
+      'uvDx.x -= round(uvDx.x);',
+      'uvDy.x -= round(uvDy.x);',
+
+      'return MilkyWayLookup(uv, uvDx, uvDy);',
+    '}',
+
+    '//Returns the band in the same pseudo-sRGB space drawStarLight returns, because',
+    '//the caller converts the whole accumulated galacticLighting to linear in one',
+    '//go. Doing our own linearization here would double-convert.',
+    'vec3 drawMilkyWay(MilkyWayLookup lookup, float starAndSkyExposureReduction){',
+      'float emission = textureGrad(milkyWayEmissionMap, lookup.uv, lookup.uvDx, lookup.uvDy).r;',
+      'float absorption = textureGrad(milkyWayAbsorptionMap, lookup.uv, lookup.uvDx, lookup.uvDy).r;',
+
+      '//Same Pogson 100^(1/5) ratio and same exposure clamp the stars use, so the',
+      '//band tracks them exactly.',
+      'float milkyWayBrightness = pow(100.0, (-MILKY_WAY_REFERENCE_MAGNITUDE + min(starAndSkyExposureReduction, 2.7)) * 0.20);',
+
+      '//Beer-Lambert against the log-normalized dust column. Note this is',
+      '//exp(-tau), not exp(1 - tau): at zero dust the factor must be 1.0, leaving',
+      '//the band untouched.',
+      'vec3 dustExtinction = exp(-absorption * MILKY_WAY_EXTINCTION_STRENGTH * MILKY_WAY_EXTINCTION_RATIO);',
+
+      '//The sqrt matches the compression drawStarLight applies to its own',
+      '//brightness, keeping the band and the stars on one perceptual curve.',
+      '//',
+      '//The emission map integrates all galactic stellar density, including the',
+      '//~9k catalog stars drawn separately above -- but those are a rounding error',
+      '//against the unresolved billions, so the double-count is not worth',
+      '//subtracting.',
+      'return sqrt(milkyWayBrightness * emission) * milkyWayIntensity * MILKY_WAY_SCOTOPIC_COLOR * dustExtinction;',
+    '}',
+  ].join('\n')
+}
+
+//This is not your usual file, instead it is a kind of fragment file that contains
+//a partial glsl fragment file with the functions that draw the ice crystal halos. It gets
+//injected into atmosphere-pass.glsl at the $haloFunctions token, so it is
+//never compiled on its own and has no uniforms of its own -- they are declared
+//in atmosphere-pass.glsl and created by the atmosphereShader uniforms factory.
+//
+//$haloThetaMax, $haloElevationStep and $haloElevationLayers are filled in by the
+//atmosphereShader fragmentShader factory from the atlas layout in SkyHalos.js.
+StarrySky.Materials.Halos.haloFunctions = {
+  partialFragmentShader: [
+    '//Draws the ice crystal halos round the sun or the moon: the 22 and 46 degree rings, sundogs,',
+    '//the parhelic circle, tangent arcs and the circumzenithal arc. Ray traced through hexagonal',
+    '//ice prisms offline by src/python/halo-baker/, and stored in haloMaps, one layer per',
+    '//crystal population and sun elevation.',
+    '//',
+    '//This chunk is injected into atmosphere-pass.glsl at the $haloFunctions token, so it is never',
+    '//compiled on its own and has no uniforms of its own -- haloMaps is declared in',
+    '//atmosphere-pass.glsl. Every name is prefixed to keep clear of the lines it lands in.',
+    '//',
+    '//Each layer is the sky round the body unrolled into polar coordinates: x is the angle from',
+    '//the body (0 to HALO_THETA_MAX) and y is the angle round it measured from straight up (0 to',
+    '//pi, since the sky is mirror symmetric left to right). So a pixel needs only an acos and an',
+    '//atan to find its texel, and the halos reach as far as the zenith with no quad round the sun.',
+    '//',
+    '//The layout constants below are filled in from DefaultData.skyHalos.atlas in SkyHalos.js,',
+    '//and checked against the baker by `bake.py --check-js`.',
+    'const float HALO_THETA_MAX = $haloThetaMax;',
+    'const float HALO_ELEVATION_STEP = $haloElevationStep;',
+    'const int HALO_ELEVATION_LAYERS = $haloElevationLayers;',
+    'const int HALO_RANDOM_LAYER = 0;',
+    'const int HALO_PLATE_FIRST_LAYER = 1;',
+    'const int HALO_COLUMN_FIRST_LAYER = 1 + HALO_ELEVATION_LAYERS;',
+
+    '//Layers are gamma 2 encoded so the faint outer rings keep their precision in 8 bits.',
+    'vec3 haloDecode(vec3 encoded){',
+      'return encoded * encoded;',
+    '}',
+
+    'vec3 haloSampleLayer(vec2 uv, int layer){',
+      'return haloDecode(textureLod(haloMaps, vec3(uv, float(layer)), 0.0).rgb);',
+    '}',
+
+    '//Radiance of the halos round bodyPosition as seen looking along viewPosition, in units of the',
+    '//baked peak. populationGains holds the strength of the random, plate and column populations.',
+    'vec3 haloLookup(vec3 viewPosition, vec3 bodyPosition, vec3 populationGains){',
+      'float theta = acos(clamp(dot(viewPosition, bodyPosition), -1.0, 1.0));',
+      'float u = theta / HALO_THETA_MAX;',
+      'if(u >= 1.0){',
+        'return vec3(0.0);',
+      '}',
+      '//The layers stop at HALO_THETA_MAX with a little diffuse light still in them, which would',
+      '//draw a hard edge across the sky, so let them fade out over the last quarter.',
+      'float edgeFade = 1.0 - smoothstep(0.75, 1.0, u);',
+
+      '//Angle round the body from straight up. A body at the zenith has no up to speak of, but',
+      '//the plates and columns that care are gone by then and the random layer is symmetric.',
+      'vec3 upOnSky = vec3(0.0, 1.0, 0.0) - bodyPosition * bodyPosition.y;',
+      'upOnSky /= max(length(upOnSky), 1e-4);',
+      'vec3 rightOnSky = cross(upOnSky, bodyPosition);',
+      'float psi = atan(max(abs(dot(viewPosition, rightOnSky)), 1e-7), dot(viewPosition, upOnSky));',
+      'vec2 uv = vec2(u, psi / pi);',
+
+      '//Plates and columns change with the height of the body, so blend the two layers either',
+      '//side of it. Higher than the top of the ladder just reuses the top layer.',
+      'float ladder = clamp(asin(clamp(bodyPosition.y, -1.0, 1.0)) / HALO_ELEVATION_STEP, 0.0, float(HALO_ELEVATION_LAYERS - 1));',
+      'int lower = int(floor(ladder));',
+      'int upper = min(lower + 1, HALO_ELEVATION_LAYERS - 1);',
+      'float blend = ladder - float(lower);',
+
+      'vec3 randomHalo = haloSampleLayer(uv, HALO_RANDOM_LAYER);',
+      'vec3 plateHalo = mix(haloSampleLayer(uv, HALO_PLATE_FIRST_LAYER + lower), haloSampleLayer(uv, HALO_PLATE_FIRST_LAYER + upper), blend);',
+      'vec3 columnHalo = mix(haloSampleLayer(uv, HALO_COLUMN_FIRST_LAYER + lower), haloSampleLayer(uv, HALO_COLUMN_FIRST_LAYER + upper), blend);',
+
+      'return (randomHalo * populationGains.x + plateHalo * populationGains.y + columnHalo * populationGains.z) * edgeFade;',
+    '}',
+  ].join('\n')
+}
+
 //This helps
 //--------------------------v
 //https://threejs.org/docs/#api/en/core/Uniform
@@ -4777,68 +5087,2968 @@ StarrySky.Materials.Autoexposure.meteringSurvey = {
 }
 
 StarrySky.Materials.Clouds.cloudNoiseMaterial = {
-  uniforms: {
-    zDepth: {value: 0.0},
+  uniforms: function(){
+    return {
+      slice: {value: 0.0},
+      depth: {value: 1.0},
+      noiseMode: {value: 0}
+    };
   },
   fragmentShader: [
-    'precision highp sampler3D;',
+    '//Bakes the three tileable noise textures the clouds are built from, one layer at a',
+    '//time (see CloudLUTLibrary.js). Everything here repeats seamlessly: every lattice is',
+    '//wrapped by its period before it is hashed, so the right edge of the texture meets',
+    '//the left edge, and the top of the volume meets the bottom.',
+    '//',
+    '//  noiseMode 0 -- base shape, 128^3',
+    '//    r  the cloud SHAPE: Perlin-Worley remapped by a Worley fBm, the Nubis / GPU Pro 7',
+    "//       recipe as baked by takram's three-clouds (MIT). This is what erodes the",
+    '//       coverage into billowing masses (see cloud-density.glsl).',
+    '//    g  Worley fBm, 8 cells     b  Worley fBm, 16 cells    a  Worley fBm, 32 cells',
+    '//  noiseMode 1 -- detail, 32^3',
+    '//    r  Worley fBm of fBms at 2 to 16 cells (takram), eroding the edges: wispy at',
+    '//       the bottom of a cloud, billowy at the top',
+    '//    g  Worley fBm, 4 cells     b  Worley fBm, 8 cells',
+    '//  noiseMode 2 -- weather, 512^2 (2D)',
+    '//    r  cloud footprints: a Worley fBm, 16 cells, 0..1',
+    '//    g  free',
+    '//    b  coverage variation, kilometres wide    a  species variation',
+    '//',
+    '//References: Schneider, "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn",',
+    "//SIGGRAPH 2015; Hillaire's TileableVolumeNoise; and takram-design-engineering's",
+    '//three-geospatial clouds (MIT), whose shape, detail and weather recipes these follow.',
 
-    '//From https://gist.github.com/patriciogonzalezvivo/670c22f3966e662d2f83',
+    'uniform float slice;',
+    'uniform float depth;',
+    'uniform int noiseMode;',
 
-
-    '/* discontinuous pseudorandom uniformly distributed in [0.0, +0.0]^3 */',
-    'float random(float seed) {',
-    '		vec2 seedVec2 = vec2(seed, seed);',
-        'return fract(sin(dot(seedVec2.xy, vec2(12.9898,78.23309)))* 43758.5453123) + 0.5;',
+    '//PCG3D (Jarzynski and Olano, 2020): a well mixed integer hash, free of the sin()',
+    "//precision artifacts the old baker's hash had.",
+    'uvec3 pcg3d(uvec3 v){',
+      'v = v * 1664525u + 1013904223u;',
+      'v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;',
+      'v ^= v >> 16u;',
+      'v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;',
+      'return v;',
     '}',
 
-    '//3D Tileable Worley Noise',
-    'float tileableWorleyNoise(vec3 uv3, float numPoints){',
-      'float minDistance = 1000.0;',
-    '	float seed = random(2243.2 * numPoints);',
-      'for(float x = -1.0; x <= 1.0; ++x){',
-        'for(float y = -1.0; y <= 1.0; ++y){',
-          'for(float z = -1.0; z <= 1.0; ++z){',
-    '				for(float i = 0.0; i < numPoints; ++i){',
-    '					//The seed numbers below are meant to give constant values but different random locations',
-    '					//for each seed.',
-    '					vec3 randomPosition = vec3(random(i / seed),  random(i * 968.542 / seed), random(i * 234.12 / seed));',
-    '	        vec3 vec2Point = uv3 - randomPosition + vec3(x, y, z);',
-    '	        minDistance = min(dot(vec2Point, vec2Point), minDistance);',
-    '				}',
+    '//Cells must already be wrapped into [0, period), so they are never negative.',
+    'vec3 hash33(vec3 cell, float seed){',
+      'return vec3(pcg3d(uvec3(cell) + uvec3(uint(seed) * 7919u))) * (1.0 / 4294967295.0);',
+    '}',
+
+    '//Tileable Worley noise, inverted so feature points are 1 and the gaps fall to 0.',
+    'float worley(vec3 p, vec3 period, float seed){',
+      'vec3 x = p * period;',
+      'vec3 cell = floor(x);',
+      'vec3 f = x - cell;',
+      'float minDistanceSquared = 1e9;',
+      'for(int k = -1; k <= 1; ++k){',
+        'for(int j = -1; j <= 1; ++j){',
+          'for(int i = -1; i <= 1; ++i){',
+            'vec3 offset = vec3(float(i), float(j), float(k));',
+            'vec3 wrappedCell = mod(cell + offset, period);',
+            'vec3 featurePoint = offset + hash33(wrappedCell, seed);',
+            'vec3 difference = featurePoint - f;',
+            'minDistanceSquared = min(minDistanceSquared, dot(difference, difference));',
           '}',
         '}',
       '}',
-
-      'return clamp(1.0 - minDistance, 0.0, 1.0);',
+      'return 1.0 - clamp(sqrt(minDistanceSquared), 0.0, 1.0);',
     '}',
 
-    '//Presume the width of our texture is 128x128x128',
-    '//Presume an output texture width of 2048x1024',
-    '//The latter being 16 128x128 textures wide and 8 128x128 textures high',
-    'vec3 pixel2DLocTo3DLoc(vec2 fragCoordinate){',
-    '	int xIndex = int(floor(fragCoordinate.x / 128.0));',
-    '	int yIndex = int(floor(fragCoordinate.y / 128.0));',
-    '	float z = float(xIndex + yIndex * 16) / 128.0;',
-    '	float x = (fragCoordinate.x - float(xIndex * 128)) / 128.0;',
-    '	float y = (fragCoordinate.y - float(yIndex * 128)) / 128.0;',
-    '	return vec3(x, y, z);',
+    '//Worley noise as takram (after Hillaire) bakes it: one minus the SQUARED distance,',
+    '//which gives rounder, fuller cells than the plain distance.',
+    'float worleySquared(vec3 p, vec3 period, float seed){',
+      'float w = 1.0 - worley(p, period, seed);',
+      'return 1.0 - w * w;',
+    '}',
+
+    'float worleySquaredFbm3(vec3 p, float c0, float c1, float c2, float seed){',
+      'return 0.625 * worleySquared(p, vec3(c0), seed)',
+        '+ 0.25 * worleySquared(p, vec3(c1), seed + 1.0)',
+        '+ 0.125 * worleySquared(p, vec3(c2), seed + 2.0);',
+    '}',
+
+    '//An fBm of fBms over four octaves of Worley noise, c to 8c cells (takram).',
+    'float worleyNestedFbm(vec3 p, float c, float seed){',
+      'vec4 n = vec4(',
+        'worleySquared(p, vec3(c), seed),',
+        'worleySquared(p, vec3(2.0 * c), seed + 1.0),',
+        'worleySquared(p, vec3(4.0 * c), seed + 2.0),',
+        'worleySquared(p, vec3(8.0 * c), seed + 3.0)',
+      ');',
+      'vec3 fbm = vec3(',
+        'dot(n.xyz, vec3(0.625, 0.25, 0.125)),',
+        'dot(n.yzw, vec3(0.625, 0.25, 0.125)),',
+        'dot(n.zw, vec2(0.75, 0.25))',
+      ');',
+      'return dot(fbm, vec3(0.625, 0.25, 0.125));',
+    '}',
+
+    '//Three octaves, weights from Schneider.',
+    'float worleyFbm(vec3 p, float cells, float seed){',
+      'vec3 period = vec3(cells);',
+      'return worley(p, period, seed) * 0.625',
+        '+ worley(p, period * 2.0, seed + 1.0) * 0.25',
+        '+ worley(p, period * 4.0, seed + 2.0) * 0.125;',
+    '}',
+
+    '//Tileable gradient (Perlin) noise with a quintic fade, roughly in [-1, 1].',
+    'float perlin(vec3 p, vec3 period, float seed){',
+      'vec3 x = p * period;',
+      'vec3 i0 = floor(x);',
+      'vec3 f = x - i0;',
+      'vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);',
+
+      'float corners[8];',
+      'for(int c = 0; c < 8; ++c){',
+        'vec3 corner = vec3(float(c & 1), float((c >> 1) & 1), float((c >> 2) & 1));',
+        'vec3 gradient = normalize(hash33(mod(i0 + corner, period), seed) * 2.0 - 1.0 + 1e-5);',
+        'corners[c] = dot(gradient, f - corner);',
+      '}',
+      'float x00 = mix(corners[0], corners[1], u.x);',
+      'float x10 = mix(corners[2], corners[3], u.x);',
+      'float x01 = mix(corners[4], corners[5], u.x);',
+      'float x11 = mix(corners[6], corners[7], u.x);',
+      'return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 1.5;',
+    '}',
+
+    'float perlinFbm(vec3 p, vec3 period, int octaves, float seed){',
+      'float sum = 0.0;',
+      'float amplitude = 0.5;',
+      'float normalization = 0.0;',
+      'for(int o = 0; o < 8; ++o){',
+        'if(o >= octaves){',
+          'break;',
+        '}',
+        'sum += amplitude * perlin(p, period, seed + float(o));',
+        'normalization += amplitude;',
+        'period *= 2.0;',
+        'amplitude *= 0.5;',
+      '}',
+      'return sum / normalization;',
+    '}',
+
+    'float remap(float x, float a, float b, float c, float d){',
+      'return c + (x - a) * (d - c) / (b - a);',
     '}',
 
     'void main(){',
-      'vec2 p = gl_FragCoord.xy;',
-    '	vec3 p3 = pixel2DLocTo3DLoc(p);',
+      'vec2 uv = gl_FragCoord.xy / resolution.xy;',
 
-      '//Worley noise octaves',
-      'float worleyNoise1 = tileableWorleyNoise(p3, 3.0);',
-      'float worleyNoise2 = tileableWorleyNoise(p3, 27.0);',
-      'float worleyNoise3 = tileableWorleyNoise(p3, 81.0);',
-    '	// float worleyNoise1 = tileableWorleyNoise(p3, 2.0);',
-      '// float worleyNoise2 = tileableWorleyNoise(p3, 18.0);',
-      '// float worleyNoise3 = tileableWorleyNoise(p3, 162.0);',
-    '	float cloudNoise = worleyNoise1 * .625 + worleyNoise2 * .125 + worleyNoise3 * 0.25;',
+      'if(noiseMode == 0){',
+        'vec3 p = vec3(uv, (slice + 0.5) / depth);',
+        '//The shape, exactly as takram bakes it: Perlin (3 octaves from 8 periods, only',
+        '//its upper half kept) lifted into [Worley fBm, 1], then remapped by a second,',
+        '//finer Worley fBm. The remap is what turns soft noise into clumped billows.',
+        'float perlinNoise = clamp(perlinFbm(p, vec3(8.0), 3, 10.0), 0.0, 1.0);',
+        'float perlinWorley = remap(perlinNoise, 0.0, 1.0, worleySquaredFbm3(p, 8.0, 32.0, 56.0, 15.0), 1.0);',
+        'float shape = clamp(remap(perlinWorley, worleyNestedFbm(p, 8.0, 25.0) - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0);',
+        'float worley8 = worleyFbm(p, 8.0, 20.0);',
+        'gl_FragColor = vec4(shape, worley8, worleyFbm(p, 16.0, 30.0), worleyFbm(p, 32.0, 40.0));',
+      '}',
+      'else if(noiseMode == 1){',
+        'vec3 p = vec3(uv, (slice + 0.5) / depth);',
+        'gl_FragColor = vec4(worleyNestedFbm(p, 2.0, 50.0), worleyFbm(p, 4.0, 60.0), worleyFbm(p, 8.0, 70.0), 1.0);',
+      '}',
+      'else{',
+        '//2D, so z is pinned at 0 and never wraps.',
+        'vec3 p = vec3(uv, 0.0);',
 
-      'gl_FragColor = vec4(worleyNoise1, worleyNoise2, worleyNoise3, cloudNoise);',
+        '//Footprints: a four octave Worley fBm, 16 cells, normalized to 0..1. The density',
+        '//thresholds it by coverage, so each cloud is a rounded blob of the low octave',
+        "//with a lumpy outline from the higher ones. takram's gain of 0.95 (almost equal",
+        '//octaves) made every outline ragged at every scale, and the sky came out as',
+        '//confetti rather than separate heaps; 0.5 is a plain fBm.',
+        'float footprint = 0.0;',
+        'float amplitude = 1.0;',
+        'float amplitudeSum = 0.0;',
+        'float cells = 16.0;',
+        'for(int o = 0; o < 4; ++o){',
+          'footprint += amplitude * worleySquared(p, vec3(cells, cells, 1.0), 140.0 + float(o));',
+          'amplitudeSum += amplitude;',
+          'cells *= 2.0;',
+          'amplitude *= 0.5;',
+        '}',
+        'footprint /= amplitudeSum;',
+
+        'float coverage = clamp(0.5 + 0.75 * perlinFbm(p, vec3(4.0, 4.0, 1.0), 5, 80.0), 0.0, 1.0);',
+        'float species = clamp(0.5 + 0.9 * perlinFbm(p, vec3(2.0, 2.0, 1.0), 3, 90.0), 0.0, 1.0);',
+        'gl_FragColor = vec4(footprint, 0.0, coverage, species);',
+      '}',
+    '}',
+  ].join('\n')
+};
+
+//Shared cloud density GLSL (see cloud-density.glsl). Injected as $cloudDensityFunctions
+//into every shader that needs to know where the clouds are.
+StarrySky.Materials.Clouds.cloudDensity = {
+  partialFragmentShader: [
+    '//Cloud density, shared by every pass that needs to know where the clouds are: the',
+    '//sky map march (cloud-march.glsl) today, and the cloud shadow map for the ground.',
+    '//Keeping one copy is what guarantees that the shadows on the ground belong to the',
+    '//clouds in the sky.',
+    '//',
+    '//The recipe is the one every shipped real-time cloud renderer converged on --',
+    "//Schneider's Nubis (Horizon Zero Dawn, SIGGRAPH 2015/2017), Hillaire's Frostbite",
+    "//clouds (2016), and takram-design-engineering's three-clouds (MIT), whose constants",
+    '//these follow most closely, since it runs on WebGL2 like we do:',
+    '//',
+    '//  1. A 2D weather map says where clouds stand (Worley footprints) and what species',
+    '//     they are.',
+    '//  2. Coverage is applied through a height profile that is widest low down and',
+    '//     rounds over at the top, with a SOFT threshold 0.6 wide: density rises',
+    '//     gradually from the edge of a cloud into its core instead of stepping to full',
+    '//     at a surface.',
+    '//  3. A 3D shape noise ERODES that with a remap, remap(d, 1 - shape, 1): it can only',
+    '//     take density away, and it takes least where the cloud is densest, so cores',
+    '//     stay solid while the edges billow. (Multiplying or adding noise instead gives',
+    "//     sponge -- Schneider's own warning.)",
+    '//  4. A finer detail noise erodes the edges again: wispy at the base of a cloud,',
+    '//     billowy at the top.',
+    '//  5. Density grows towards the top (0.75 h + 0.25), so tops are brighter and',
+    '//     sharper than bases.',
+    '//',
+    '//This replaced a hand built height field with octaves in meters. Its hard 40m',
+    '//surface was thinner than one march step, so every ray met it at a random depth',
+    '//and the clouds came out speckled and flat however the lighting was tuned.',
+    '//',
+    '//Coordinates: a local frame in meters with the observer at the origin, y up, and',
+    '//the planet centre at (0, -cloudObserverRadius, 0). Heights are measured from the',
+    '//observer. The layers are spherical shells, so clouds follow the curve of the Earth',
+    '//down to the horizon.',
+
+    'uniform sampler3D cloudBaseNoise;',
+    'uniform sampler3D cloudDetailNoise;',
+    'uniform sampler2D cloudWeatherMap;',
+    'uniform float cloudCoverage;            //0..1',
+    'uniform float cloudType;                //0 stratus .. 0.5 cumulus .. 1 cumulonimbus',
+    'uniform float cloudStartHeight;         //Meters above the observer: the condensation level, where cumulus bases sit',
+    'uniform float cloudEndHeight;           //Meters above the observer: nothing builds above this',
+    "uniform float cloudFadeInEndPercent;    //0..1 of each species' depth",
+    "uniform float cloudFadeOutStartPercent; //0..1 of each species' depth",
+    'uniform float cloudCutoffDistance;      //Meters. Clouds fade out approaching this.',
+    'uniform float cloudObserverRadius;      //Meters from the planet centre to the observer',
+    'uniform vec2 cloudNoiseOffset;          //Camera position minus wind drift, sky frame x/z, wrapped',
+    'uniform vec2 cloudWindDirection;        //Unit vector the clouds drift along, sky frame x/z',
+    'uniform float midCloudCoverage;         //0..1, the mid deck (see MID DECK below)',
+    'uniform float midCloudType;             //0 altocumulus .. 1 altostratus',
+    "uniform float midCloudHeight;           //Meters above the observer: the mid deck's base",
+
+    '//Tile sizes, meters. CLOUD_NOISE_WRAP in CloudRenderer.js (360km) must be a whole',
+    '//multiple of every one of them -- the shape and weather tiles times any value',
+    '//cloudShapeScale can take -- or the wind offset wrapping back to zero would jump',
+    '//the clouds. takram uses 3.3km and 167m for the shape and detail tiles; the detail',
+    '//tile is the nearest size that divides the wrap.',
+    '//',
+    "//The shape tile is larger than takram's. The shape noise's coarsest cells are an",
+    '//eighth of its tile, so at 3km the billows were 375m knobs on clouds 2 to 5km across:',
+    '//eight or ten of them over every cloud, all one size, and a cumulus read as a head of',
+    '//cauliflower. A real one carries a few turrets a third or a quarter of its width,',
+    '//with the knobs riding on those. At 5km the coarsest billows are 625m, and the finer',
+    "//octaves (156m, 90m) meet the detail noise's 100m where they used to sit under it.",
+    'const float CLOUD_SHAPE_TILE = 5000.0;',
+    'const float CLOUD_DETAIL_TILE = 200.0;',
+    'const float CLOUD_WEATHER_TILE = 60000.0;',
+
+    '//How far the weather map may move local coverage and species away from the tag',
+    '//values. Coverage variation fades out towards 0% and 100% so that a clear sky stays',
+    '//clear and an overcast one stays overcast.',
+    'const float CLOUD_COVERAGE_VARIATION = 0.6;',
+    'const float CLOUD_TYPE_VARIATION = 0.3;',
+
+    "//takram's layer defaults.",
+    '//  COVERAGE_FILTER_WIDTH  how soft the coverage threshold is: the density climbs from',
+    "//                         0 to 1 over this much of the footprint's range. Softness",
+    '//                         here is what gives a cloud a core and an edge.',
+    '//  SHAPE_ALTERING_BIAS    the height profile is 1 - (2 h^bias - 1)^2 above',
+    '//                         h = 0.5^(1/bias), a quarter of the way up, rounding over',
+    "//                         to the top, and full width below it. takram's 0.35 puts that at 14%, which for a",
+    '//                         layer as deep as ours made every cumulus a candle flame.',
+    '//  SHAPE_AMOUNT           how hard the shape noise erodes',
+    '//  DETAIL_AMOUNT          how hard the detail noise erodes',
+    'const float CLOUD_COVERAGE_FILTER_WIDTH = 0.6;',
+    'const float CLOUD_SHAPE_ALTERING_BIAS = 0.5;',
+    'const float CLOUD_SHAPE_AMOUNT = 1.0;',
+    'const float CLOUD_DETAIL_AMOUNT = 1.0;',
+
+    '//How far into a heap its density takes to reach full, as a fraction of the way from',
+    '//its edge to its heart. At 1 the whole cloud was a ramp: nowhere but the very middle',
+    "//of the biggest was out of the shape erosion's reach, and the erosion keeps whatever",
+    '//stands above one minus the noise, so all round every cloud, where the ramp is low,',
+    "//it kept only the noise's peaks -- crumbs. Looking down on 40km of 40% cumulus there",
+    '//were 718 separate clouds, 567 of them under 150m across and holding a four',
+    '//hundredth of the cloud (measured with the density probe, 2026-11-09). At 0.6 the',
+    '//outer part of a cloud is still soft and billowed and its middle is solid: 259',
+    '//clouds, 136 under 150m, at the same coverage and with the 33 big ones untouched.',
+    "//Much lower and the edge is so crisp that the footprints' own Worley bubbles show in",
+    "//the outline (0.4: 74 crumbs, and clouds like soap suds). Heaps only: a sheet's edge",
+    '//is its own business (see the stratiform table, and the mid deck).',
+    'const float CLOUD_EDGE_WIDTH = 0.6;',
+
+    '//The tag coverage is the fraction of the sky the clouds cover. The coverage the',
+    '//recipe thresholds with is not: the footprints, the soft edges and the height',
+    '//profile bunch it, so 0.2 already covered 70% of the sky. These are the',
+    '//recipe coverages that cover 0%, 10% ... 100% of the sky, looking straight down on',
+    '//cumulus, measured with the density probe. Towering species fill more sky at the',
+    '//same value, since their tops overhang, so they sit a little lower',
+    '//(CLOUD_TOWERING_COVERAGE_OFFSET). Re-measure whenever the recipe changes.',
+    '//',
+    '//Last measured 2026-11-09, for CLOUD_EDGE_WIDTH 0.6 and the 5km shape tile: a cloud',
+    '//that is solid sooner covers more sky at the same value (51% where the table meant',
+    '//40%), so every entry came down by about 6%, to the value that covers what the old',
+    '//one did. The towering offset came down with them, from 0.008. The stratiform table',
+    '//did not move (to within 0.2% of the sky): the edge width is for heaps alone.',
+    'const float CLOUD_COVERAGE_TABLE[11] = float[11](0.0, 0.077, 0.091, 0.105, 0.119, 0.131, 0.145, 0.161, 0.180, 0.210, 0.42);',
+    '//The same for stratiform decks. Their footprint never falls below half (so that',
+    '//the coverage can close them into an overcast), which bunched the heap table',
+    '//further still: 10% on the tag covered 28% of the sky and 90% only 87%. Measured',
+    '//on stratus the same way; blended in with the stratiform weight.',
+    'const float CLOUD_STRATIFORM_COVERAGE_TABLE[11] = float[11](0.0, 0.036, 0.066, 0.090, 0.111, 0.131, 0.151, 0.172, 0.194, 0.221, 0.35);',
+    'const float CLOUD_TOWERING_COVERAGE_OFFSET = 0.006;',
+
+    "//Extinction at full density, per meter. takram's 0.2 -- the dense end of real",
+    '//cumulus (0.05 to 0.2/m) -- but since the soft threshold and the erosion leave most',
+    '//of a cloud well under full density, a typical core sits near 0.05 to 0.1.',
+    'const float CLOUD_DENSITY_SCALE = 0.2;',
+
+    '//Past a few tens of kilometres the detail noise is sub pixel and would only shimmer.',
+    'const float CLOUD_DETAIL_FADE_START = 15000.0;',
+    'const float CLOUD_DETAIL_FADE_END = 50000.0;',
+
+    '//Means of the two detail modifiers over the whole detail texture, pow(d, 6) and',
+    '//1 - d, measured. Where the detail is not sampled -- in the distance, and in the',
+    '//cheap density used for shadows -- the erosion runs with these instead, so the',
+    '//density keeps the same average. Skipping the erosion outright skipped its doubling',
+    '//too: distant clouds and every far shadow sample came out at half density.',
+    'const float CLOUD_DETAIL_MEAN_WISPY = 0.15;',
+    'const float CLOUD_DETAIL_MEAN_BILLOWY = 0.3;',
+
+    '//Clouds thin out over the last 40% of the cutoff distance rather than stopping at a',
+    '//wall, and the atmospheric perspective in the march melts what is left into the sky.',
+    'const float CLOUD_FAR_FADE_START_FRACTION = 0.6;',
+
+    'float cloudRemap(float x, float a, float b, float c, float d){',
+      'return c + (x - a) * (d - c) / (b - a);',
+    '}',
+
+    'float cloudLinearGradient(float zeroHeight, float oneHeight, float x){',
+      'return clamp((x - zeroHeight) / (oneHeight - zeroHeight), 0.0, 1.0);',
+    '}',
+
+    '//Height above the observer of a point in the local frame. Written so the planet',
+    '//radius cancels exactly: |q - centre| - R = (2 R q.y + q.q) / (|q - centre| + R).',
+    "//The obvious length() - R throws away most of a float's precision at 6.4e6 meters.",
+    'float cloudHeight(vec3 q){',
+      'float s = 2.0 * cloudObserverRadius * q.y + dot(q, q);',
+      'return s / (sqrt(cloudObserverRadius * cloudObserverRadius + s) + cloudObserverRadius);',
+    '}',
+
+    '//Local vertical at a point -- for a cloud a hundred kilometres away the sun sits more',
+    '//than a degree higher or lower than it does for the observer.',
+    'vec3 cloudLocalUp(vec3 q){',
+      'return normalize(vec3(q.x, q.y + cloudObserverRadius, q.z));',
+    '}',
+
+    '//Distance along a ray, from the observer, to the shell at height H above them.',
+    '//The observer is always below the shell, so there is exactly one forward hit. This',
+    '//is the root of t^2 + 2 R mu t - H (2R + H) = 0, rearranged so it never subtracts',
+    '//two nearly equal large numbers.',
+    'float cloudDistanceToHeight(float mu, float H){',
+      'float b = cloudObserverRadius * mu;',
+      'float c = H * (2.0 * cloudObserverRadius + H);',
+      'return c / (b + sqrt(b * b + c));',
+    '}',
+
+    '//Where each kind of cloud lives and how big it grows, from the meteorology. The base',
+    '//and depth columns must match SPECIES_BASE_FRACTIONS and SPECIES_DEPTHS in',
+    '//CloudRenderer.js.',
+    '//  base   its base, as a fraction of <sky-cloud-start-height>, the condensation',
+    '//         level. Cumuliform bases sit right on it; stratus forms lower down.',
+    '//  depth  the tallest it builds above its base, meters, capped by',
+    '//         <sky-cloud-end-height>',
+    "//  scale  how much larger its footprints and shape noise are than a cumulus's. A",
+    '//         cloud is roughly as wide as it is tall, so a 10km tower on a cumulus',
+    '//         footprint is a needle, and built from cumulus sized billows it reads as a',
+    '//         stack of popcorn.',
+    '//                                                 base   depth   scale',
+    'const float CLOUD_STRATUS[3]       = float[3](0.40,   400.0, 1.0);',
+    'const float CLOUD_STRATOCUMULUS[3] = float[3](0.80,   700.0, 1.0);',
+    'const float CLOUD_CUMULUS[3]       = float[3](1.00,  1500.0, 1.0);',
+    'const float CLOUD_CONGESTUS[3]     = float[3](1.00,  5000.0, 2.0);',
+    'const float CLOUD_CUMULONIMBUS[3]  = float[3](1.00, 10000.0, 3.0);',
+
+    'float cloudSpeciesKey(float type, int k){',
+      'float s = clamp(type, 0.0, 1.0) * 4.0;',
+      'if(s < 1.0) return mix(CLOUD_STRATUS[k], CLOUD_STRATOCUMULUS[k], s);',
+      'if(s < 2.0) return mix(CLOUD_STRATOCUMULUS[k], CLOUD_CUMULUS[k], s - 1.0);',
+      'if(s < 3.0) return mix(CLOUD_CUMULUS[k], CLOUD_CONGESTUS[k], s - 2.0);',
+      'return mix(CLOUD_CONGESTUS[k], CLOUD_CUMULONIMBUS[k], s - 3.0);',
+    '}',
+
+    'float cloudSpeciesBase(float type){',
+      'return cloudStartHeight * cloudSpeciesKey(type, 0);',
+    '}',
+
+    'float cloudSpeciesTop(float type){',
+      'return min(cloudSpeciesBase(type) + cloudSpeciesKey(type, 1), cloudEndHeight);',
+    '}',
+
+    "//The species within reach of the weather map's variation. Bases and tops both rise",
+    '//with the type, so the lowest base and the highest top come from the two ends.',
+    'float cloudShellBaseHeight(){',
+      'return cloudSpeciesBase(clamp(cloudType - 0.5 * CLOUD_TYPE_VARIATION, 0.0, 1.0));',
+    '}',
+
+    'float cloudShellTopHeight(){',
+      'return cloudSpeciesTop(clamp(cloudType + 0.5 * CLOUD_TYPE_VARIATION, 0.0, 1.0));',
+    '}',
+
+    '//The scale of the footprints and the shape noise, from the TAG species rather than',
+    '//the local one: a scale that varies from place to place warps the field more and',
+    '//more the further it is from the origin. Quantized to 6 / n, so that',
+    '//CLOUD_NOISE_WRAP (360km, 6 weather tiles) is still a whole number of scaled tiles.',
+    'float cloudShapeScale(){',
+      'float raw = cloudSpeciesKey(cloudType, 2);',
+      'return 6.0 / max(round(6.0 / raw), 1.0);',
+    '}',
+
+    '//How much coarser the march may step for bigger species: 1 for cumulus, 1.7 for a',
+    '//cumulonimbus, whose billows are three times the size.',
+    'float cloudStepScale(){',
+      'return sqrt(cloudShapeScale());',
+    '}',
+
+    '//How much a species is a spreading sheet rather than a heap: 1 for stratus, 0 from',
+    '//cumulus up.',
+    'float cloudStratiformWeight(float type){',
+      'return 1.0 - smoothstep(0.1, 0.4, type);',
+    '}',
+
+    'float cloudRecipeCoverage(float coverage, float type){',
+      'float x = clamp(coverage, 0.0, 1.0) * 10.0;',
+      'int i = min(int(x), 9);',
+      'float heaps = mix(CLOUD_COVERAGE_TABLE[i], CLOUD_COVERAGE_TABLE[i + 1], x - float(i));',
+      'float sheets = mix(CLOUD_STRATIFORM_COVERAGE_TABLE[i], CLOUD_STRATIFORM_COVERAGE_TABLE[i + 1], x - float(i));',
+      'float k = mix(heaps, sheets, cloudStratiformWeight(type));',
+      'return max(k - CLOUD_TOWERING_COVERAGE_OFFSET * smoothstep(0.5, 1.0, type), 0.0);',
+    '}',
+
+    '//Everything the 2D weather map and the height decide, before any 3D noise.',
+    'struct CloudWeather {',
+      'float density;        //Coverage through the height profile, 0..1; 0 means no cloud here',
+      "float heightFraction; //0 at the base, 1 at the top of this column's species",
+      'float fade;           //Distance and layer fades, and the height density profile',
+      'float detailWeight;   //How much of the detail noise applies at this distance',
+      'vec3 noisePosition;   //Meters, wind and camera offset applied',
+    '};',
+
+    'CloudWeather cloudSampleWeather(vec3 q, float distance){',
+      'CloudWeather weather;',
+      'weather.density = 0.0;',
+      'weather.heightFraction = 0.0;',
+      'weather.fade = 0.0;',
+      'weather.detailWeight = 0.0;',
+      'float h = cloudHeight(q);',
+      'weather.noisePosition = vec3(q.x + cloudNoiseOffset.x, h, q.z + cloudNoiseOffset.y);',
+
+      '//Cheapest rejection first: below any base, above anything that can tower, or past',
+      '//the cutoff.',
+      'if(h <= cloudShellBaseHeight() || h >= cloudShellTopHeight() || distance >= cloudCutoffDistance || cloudCoverage <= 0.0){',
+        'return weather;',
+      '}',
+
+      'vec4 map = texture(cloudWeatherMap, weather.noisePosition.xz / CLOUD_WEATHER_TILE);',
+      'float c = cloudCoverage;',
+      'float coverage = clamp(c + (map.b - 0.5) * CLOUD_COVERAGE_VARIATION * 4.0 * c * (1.0 - c), 0.0, 1.0);',
+      'float type = clamp(cloudType + (map.a - 0.5) * CLOUD_TYPE_VARIATION, 0.0, 1.0);',
+
+      'float speciesBase = cloudSpeciesBase(type);',
+      'float layerDepth = cloudSpeciesTop(type) - speciesBase;',
+      'float hf = (h - speciesBase) / max(layerDepth, 1.0);',
+      'if(hf <= 0.0 || hf >= 1.0 || coverage <= 0.0){',
+        'return weather;',
+      '}',
+      'weather.heightFraction = hf;',
+
+      '//Footprints: stratiform decks spread from the kilometres wide coverage field;',
+      '//heaps stand on the Worley footprints, scaled up with the species.',
+      'float stratiform = cloudStratiformWeight(type);',
+      'float shapeScale = cloudShapeScale();',
+      'float heaps = shapeScale == 1.0 ? map.r : texture(cloudWeatherMap, weather.noisePosition.xz / (CLOUD_WEATHER_TILE * shapeScale)).r;',
+      "//A deck's footprint never falls to zero, so the coverage can close it into an",
+      '//overcast: with the full 0..1 range, 90% on the tag covered only 40% of the sky.',
+      'float sheet = 0.5 + 0.5 * smoothstep(0.2, 0.8, map.b);',
+      'float footprint = mix(heaps, sheet, stratiform);',
+
+      '//takram / Skybolt: coverage through a height profile, with a soft threshold. A',
+      '//sheet keeps a flatter profile than a heap.',
+      'float bias = mix(CLOUD_SHAPE_ALTERING_BIAS, 1.0, stratiform);',
+      '//Held at full width below its widest point: cumulus bases are flat, sitting on the',
+      "//condensation level. Tapered below it too, as takram's is for its thin layers,",
+      '//the underside of a deep cloud was a shallow cone, and looking up at it we saw',
+      '//the shape noise cut on the slant, as a sheet of leopard spots.',
+      'float x = max(pow(hf, bias) * 2.0 - 1.0, 0.0);',
+      'float heightScale = 1.0 - x * x;',
+      '//',
+      '//Then normalized by the most it could be at this height, so that it runs from 0',
+      "//at the edge of a cloud to 1 at its heart whatever the coverage -- Nubis' dimensional",
+      '//profile. Where the edges fall is unchanged. Without this, the cores of a sparse',
+      '//sky only reached about 0.4, and the shape erosion below hollowed every cloud out',
+      '//into popcorn.',
+      'float reach = max(cloudRecipeCoverage(coverage, type) * heightScale, 1e-4);',
+      'float threshold = 1.0 - reach;',
+      'float profile = cloudRemap(mix(footprint, 1.0, CLOUD_COVERAGE_FILTER_WIDTH), threshold, threshold + CLOUD_COVERAGE_FILTER_WIDTH, 0.0, 1.0);',
+      'weather.density = clamp(profile * CLOUD_COVERAGE_FILTER_WIDTH / (reach * mix(CLOUD_EDGE_WIDTH, 1.0, stratiform)), 0.0, 1.0);',
+
+      '//The fade tags: the top goes out over the fade-out fraction, and the fade-in',
+      '//softens the base over a quarter of its fraction (about 40m for cumulus at the',
+      '//default 10%) -- cumulus bases are flat and fairly crisp.',
+      'float farFade = 1.0 - smoothstep(CLOUD_FAR_FADE_START_FRACTION * cloudCutoffDistance, cloudCutoffDistance, distance);',
+      'float layerFade = cloudLinearGradient(1.0, cloudFadeOutStartPercent, hf) * cloudLinearGradient(0.0, max(0.25 * cloudFadeInEndPercent, 1e-3), hf);',
+      'weather.fade = farFade * layerFade * (0.75 * hf + 0.25);',
+      'weather.detailWeight = 1.0 - smoothstep(CLOUD_DETAIL_FADE_START, CLOUD_DETAIL_FADE_END, distance);',
+      'return weather;',
+    '}',
+
+    '//The shape noise erosion. Remapping (rather than multiplying) takes the least from',
+    "//the densest parts, so a cloud's core survives and only its edges billow.",
+    '//',
+    '//It comes in over the bottom fifth of the cloud. The height profile thins the',
+    '//cloud towards its base, and the erosion punched holes through it there: looking up',
+    '//at a cumulus we saw its flat base as a sheet of leopard spots. Real bases are flat',
+    '//and solid -- they are the condensation level.',
+    'const float CLOUD_BASE_EROSION = 0.3;',
+    'float cloudErodeShape(CloudWeather weather, float tile, float strength){',
+      'float shape = texture(cloudBaseNoise, weather.noisePosition / tile).r;',
+      'float amount = strength * mix(CLOUD_BASE_EROSION, 1.0, cloudLinearGradient(0.0, 0.2, weather.heightFraction));',
+      'return clamp(cloudRemap(weather.density, (1.0 - shape) * amount, 1.0, 0.0, 1.0), 0.0, 1.0);',
+    '}',
+
+    'float cloudErodeShape(CloudWeather weather){',
+      'return cloudErodeShape(weather, CLOUD_SHAPE_TILE * cloudShapeScale(), CLOUD_SHAPE_AMOUNT);',
+    '}',
+
+    '//True when there might be cloud here, for the empty space skip: never false where the',
+    '//full density is above zero, since the erosion only ever takes density away.',
+    'bool cloudLowMayHaveDensity(vec3 q, float distance){',
+      'CloudWeather weather = cloudSampleWeather(q, distance);',
+      'return weather.density * weather.fade > 0.0;',
+    '}',
+
+    '//The detail erosion, from takram. The modifier mixes from wispy at the bottom, where',
+    '//the eroded bits are thin strands (detail^6), to billowy at the top, where they are',
+    '//rounded knobs (1 - detail).',
+    'float cloudErodeDetail(float density, float modifier){',
+      'return clamp(cloudRemap(density * 2.0, modifier * 0.5, 1.0, 0.0, 1.0), 0.0, 1.0);',
+    '}',
+
+    '//Extinction per meter without the detail noise, for shadow and occlusion samples far',
+    '//enough away that the detail cannot matter: the detail erosion runs on its mean.',
+    'float cloudLowDensityCheap(vec3 q, float distance){',
+      'CloudWeather weather = cloudSampleWeather(q, distance);',
+      'if(weather.density * weather.fade <= 0.0){',
+        'return 0.0;',
+      '}',
+      'float billowy = cloudLinearGradient(0.2, 0.4, weather.heightFraction);',
+      'float modifier = mix(CLOUD_DETAIL_MEAN_WISPY, CLOUD_DETAIL_MEAN_BILLOWY, billowy) * CLOUD_DETAIL_AMOUNT;',
+      'return cloudErodeDetail(cloudErodeShape(weather), modifier) * weather.fade * CLOUD_DENSITY_SCALE;',
+    '}',
+
+    '//Full extinction per meter, with the detail erosion. heightFraction is 0 at the base,',
+    "//1 at the top of this column's species.",
+    'float cloudLowDensityFull(vec3 q, float distance, out float heightFraction){',
+      'CloudWeather weather = cloudSampleWeather(q, distance);',
+      'heightFraction = weather.heightFraction;',
+      'if(weather.density * weather.fade <= 0.0){',
+        'return 0.0;',
+      '}',
+      'float density = cloudErodeShape(weather);',
+      'if(density <= 0.0){',
+        'return 0.0;',
+      '}',
+
+      '//Out where the detail fades, its modifier fades to the mean rather than to nothing.',
+      'float billowy = cloudLinearGradient(0.2, 0.4, weather.heightFraction);',
+      'float modifier = mix(CLOUD_DETAIL_MEAN_WISPY, CLOUD_DETAIL_MEAN_BILLOWY, billowy);',
+      'if(weather.detailWeight > 0.0){',
+        'float detail = texture(cloudDetailNoise, weather.noisePosition / CLOUD_DETAIL_TILE).r;',
+        'modifier = mix(modifier, mix(pow(detail, 6.0), 1.0 - detail, billowy), weather.detailWeight);',
+      '}',
+      'density = cloudErodeDetail(density, modifier * CLOUD_DETAIL_AMOUNT);',
+      'return density * weather.fade * CLOUD_DENSITY_SCALE;',
+    '}',
+
+    '//MID DECK -- altocumulus and altostratus, 2 to 7km up, over whatever the low deck is',
+    '//doing. Real skies layer like this: fair weather cumulus under a mackerel sky, or',
+    '//cumulus drifting under the grey sheet of an advancing warm front.',
+    '//',
+    '//Both are water droplet clouds, so they are built with the same recipe as the low',
+    '//deck, only smaller and thinner (WMO International Cloud Atlas; Houze, Cloud',
+    '//Dynamics, ch. 6):',
+    '//  altocumulus  cells mostly 1 to 5 degrees wide seen above 30 degrees elevation --',
+    '//               a few hundred meters at 4km -- in a layer 200 to 700m deep, in',
+    '//               patches with sky between them, and SHADED on their undersides (which',
+    '//               is what tells them from cirrocumulus, which is too thin to shade).',
+    '//  altostratus  a grey sheet 1 to 2km deep and nearly featureless, thin enough in',
+    '//               its translucidus form that the sun shows through as if through',
+    '//               ground glass, with no halo.',
+    '//midCloudType blends between the two: the footprints go from cells to a sheet, the',
+    '//layer deepens, the erosion softens and the extinction drops.',
+    '//',
+    "//Tiles, meters. Like the low deck's, each must divide CLOUD_NOISE_WRAP (360km).",
+    '//  FOOTPRINT  the weather footprints (16 cells a tile) at this tile are 375m cells',
+    '//  CLUMP      the same footprints 1.5km across, which gather the cells into rafts',
+    '//  PATCH      the coverage variation, kilometres wide, so cells come in patches',
+    '//  SHAPE      the shape noise, in proportion to the cells as it is for cumulus',
+    "//  DETAIL     the detail noise, half the low deck's for the smaller billows",
+    'const float MID_CLOUD_FOOTPRINT_TILE = 6000.0;',
+    'const float MID_CLOUD_CLUMP_TILE = 24000.0;',
+    'const float MID_CLOUD_PATCH_TILE = 30000.0;',
+    'const float MID_CLOUD_SHAPE_TILE = 300.0;',
+    'const float MID_CLOUD_DETAIL_TILE = 100.0;',
+    "//Offsets into the weather map, so the mid deck's patches are not the low deck's.",
+    'const vec2 MID_CLOUD_PATCH_OFFSET = vec2(17000.0, 41000.0);',
+
+    '//Patches: altocumulus comes in fields with clear sky between, so the coverage varies',
+    '//more across the sky than it does for the low deck.',
+    'const float MID_CLOUD_COVERAGE_VARIATION = 1.0;',
+    'const float MID_CLOUD_CLUMP_WEIGHT = 0.5;',
+
+    '//Rows (undulatus): billow waves in the wind shear line the cells up in crests',
+    '//across the wind, about a kilometre apart, in some parts of the sky and not',
+    '//others. A zero mean wave, so the coverage holds, bent by the clump field so the',
+    '//crests wander. At twice this strength the rows ran long, straight and evenly',
+    '//spaced, and read as combed rather than as cloud. The wave is not periodic in the',
+    '//360km noise wrap unless the wind is axis aligned, so the rows jump once per wrap.',
+    'const float MID_CLOUD_ROW_WAVELENGTH = 1000.0;',
+    'const float MID_CLOUD_ROW_STRENGTH = 0.1;',
+    'const float MID_CLOUD_ROW_BEND = 12.0;',
+
+    '//                                        Ac       As',
+    '//Altocumulus cells are lenses, several times wider than they are deep: at 500m',
+    '//deep, as deep as the cells were wide, they stood up as pillars towards the',
+    '//horizon, where real ones flatten into stripes.',
+    'const vec2 MID_CLOUD_DEPTH           = vec2(250.0, 1500.0); //Meters',
+    '//Extinction at full density, per meter. Altocumulus holds 0.1 to 0.3 g/m^3 of water',
+    '//in droplets of 5 to 10 microns, 1.5 LWC / (rho r) = 0.04 to 0.09/m, and the soft',
+    '//threshold leaves a typical core at about half of full density. At 0.05 the cells',
+    '//were cotton wool, lit right through; at 0.12 their thick middles went grey under',
+    '//bright thin rims, as real ones do seen from below, but low sunlight crossing a cell',
+    '//sideways only lit a thin, harsh orange rim before sunset. 0.08 sits between.',
+    '//Altostratus is thinner still per meter but deeper: 10 or so through the layer, the',
+    '//ground glass sun.',
+    'const vec2 MID_CLOUD_DENSITY_SCALE   = vec2(0.08, 0.008);',
+    '//Full erosion broke each altocumulus cell into cauliflower lumps; real cells are',
+    '//smoother lenses. Altostratus is close to featureless: any real erosion carves it',
+    '//into billows, and it reads as a sky of big stratocumulus instead of a sheet.',
+    'const vec2 MID_CLOUD_SHAPE_AMOUNT    = vec2(0.7, 0.08);',
+    'const vec2 MID_CLOUD_DETAIL_AMOUNT   = vec2(0.7, 0.1);',
+
+    'float midCloudKey(vec2 key){',
+      'return mix(key.x, key.y, midCloudType);',
+    '}',
+
+    '//The recipe coverages that cover 0%, 10% ... 100% of the sky with each, as the',
+    "//low deck's tables do: the fraction of columns more than half opaque looking",
+    '//straight up, measured with the density probe over 3 x 60km squares. Borrowing',
+    "//the low deck's tables, 50% on the tag covered 40% of the sky with altocumulus",
+    '//and 57% with altostratus. Re-measure whenever the mid recipe changes.',
+    'const float MID_CLOUD_AC_COVERAGE_TABLE[11] = float[11](0.0, 0.097, 0.116, 0.131, 0.144, 0.157, 0.170, 0.184, 0.201, 0.226, 0.34);',
+    'const float MID_CLOUD_AS_COVERAGE_TABLE[11] = float[11](0.0, 0.073, 0.094, 0.109, 0.123, 0.136, 0.149, 0.162, 0.177, 0.196, 0.246);',
+
+    'float midCloudRecipeCoverage(float coverage){',
+      'float x = clamp(coverage, 0.0, 1.0) * 10.0;',
+      'int i = min(int(x), 9);',
+      'float cells = mix(MID_CLOUD_AC_COVERAGE_TABLE[i], MID_CLOUD_AC_COVERAGE_TABLE[i + 1], x - float(i));',
+      'float sheet = mix(MID_CLOUD_AS_COVERAGE_TABLE[i], MID_CLOUD_AS_COVERAGE_TABLE[i + 1], x - float(i));',
+      'return mix(cells, sheet, midCloudType);',
+    '}',
+
+    'float midCloudBase(){',
+      'return midCloudHeight;',
+    '}',
+
+    'float midCloudTop(){',
+      'return midCloudHeight + midCloudKey(MID_CLOUD_DEPTH);',
+    '}',
+
+    'CloudWeather midCloudSampleWeather(vec3 q, float distance){',
+      'CloudWeather weather;',
+      'weather.density = 0.0;',
+      'weather.heightFraction = 0.0;',
+      'weather.fade = 0.0;',
+      'weather.detailWeight = 0.0;',
+      'float h = cloudHeight(q);',
+      'weather.noisePosition = vec3(q.x + cloudNoiseOffset.x, h, q.z + cloudNoiseOffset.y);',
+      'float base = midCloudBase();',
+      'if(h <= base || h >= midCloudTop() || distance >= cloudCutoffDistance || midCloudCoverage <= 0.0){',
+        'return weather;',
+      '}',
+      'float hf = (h - base) / midCloudKey(MID_CLOUD_DEPTH);',
+      'weather.heightFraction = hf;',
+
+      'vec4 patches = texture(cloudWeatherMap, (weather.noisePosition.xz + MID_CLOUD_PATCH_OFFSET) / MID_CLOUD_PATCH_TILE);',
+      'float c = midCloudCoverage;',
+      'float coverage = clamp(c + (patches.b - 0.5) * MID_CLOUD_COVERAGE_VARIATION * 4.0 * c * (1.0 - c), 0.0, 1.0);',
+      'if(coverage <= 0.0){',
+        'return weather;',
+      '}',
+
+      '//From cells to a sheet, exactly as the low deck goes from heaps to stratus.',
+      'float stratiform = midCloudType;',
+      '//Cells alone came out as a sky of identical, separate puffs. Real altocumulus',
+      '//gathers into rafts with a network of cracks between them, the cells merging in',
+      '//the middle of a raft and breaking up round its edges, so the cells ride on a',
+      '//clump field four times their size.',
+      'float cells = texture(cloudWeatherMap, weather.noisePosition.xz / MID_CLOUD_FOOTPRINT_TILE).r;',
+      'float clumps = texture(cloudWeatherMap, (weather.noisePosition.xz + MID_CLOUD_PATCH_OFFSET.yx) / MID_CLOUD_CLUMP_TILE).r;',
+      'cells = mix(cells, clumps, MID_CLOUD_CLUMP_WEIGHT);',
+      'float rowPhase = dot(weather.noisePosition.xz, cloudWindDirection) / MID_CLOUD_ROW_WAVELENGTH;',
+      '//2 pi spelled out: this chunk is also built into shaders without the atmosphere constants.',
+      'float rows = cos(6.28318530718 * rowPhase + MID_CLOUD_ROW_BEND * (clumps - 0.5));',
+      'cells += MID_CLOUD_ROW_STRENGTH * smoothstep(0.35, 0.65, patches.a) * rows;',
+      "//The sheet's edge follows the kilometres wide patch field over its whole range.",
+      'float sheet = 0.5 + 0.5 * smoothstep(0.0, 1.0, patches.b);',
+      'float footprint = mix(cells, sheet, stratiform);',
+
+      "//Cells: coverage through a height profile, as for the low deck's heaps, so each",
+      '//cell is a rounded lens.',
+      'float recipeCoverage = midCloudRecipeCoverage(coverage);',
+      'float x = max(pow(hf, CLOUD_SHAPE_ALTERING_BIAS) * 2.0 - 1.0, 0.0);',
+      'float reach = max(recipeCoverage * (1.0 - x * x), 1e-4);',
+      'float threshold = 1.0 - reach;',
+      'float profile = cloudRemap(mix(footprint, 1.0, CLOUD_COVERAGE_FILTER_WIDTH), threshold, threshold + CLOUD_COVERAGE_FILTER_WIDTH, 0.0, 1.0);',
+      'float cellDensity = clamp(profile * CLOUD_COVERAGE_FILTER_WIDTH / reach, 0.0, 1.0);',
+
+      '//A sheet does not end in a wall. Through a height profile its edges were rounded',
+      '//domes, where the footprint only just cleared the threshold at mid height, and a',
+      '//sky of altostratus at 70% read as big puffy stratocumulus. Real altostratus thins',
+      '//out to translucent at its edges, so the sheet keeps its whole depth and the',
+      '//coverage margin fades its density instead, with soft fades at its base and top.',
+      '//The fade is squared: a linear one reached opaque within a narrow band, and a deck',
+      '//1.5km deep then ended in vertical cut-out walls.',
+      'float sheetReach = max(recipeCoverage, 1e-4);',
+      'float sheetThreshold = 1.0 - sheetReach;',
+      'float sheetProfile = cloudRemap(mix(footprint, 1.0, CLOUD_COVERAGE_FILTER_WIDTH), sheetThreshold, sheetThreshold + CLOUD_COVERAGE_FILTER_WIDTH, 0.0, 1.0);',
+      'float sheetVertical = smoothstep(0.0, 0.2, hf) * (1.0 - smoothstep(0.6, 1.0, hf));',
+      'float sheetEdge = clamp(sheetProfile * CLOUD_COVERAGE_FILTER_WIDTH / sheetReach, 0.0, 1.0);',
+      'float sheetDensity = sheetEdge * sheetEdge * sheetVertical;',
+      'weather.density = mix(cellDensity, sheetDensity, stratiform);',
+
+      "//Cells: a crisp base and a softened top, as the low deck's default fade tags give",
+      '//them, and denser towards the top. The sheet has its own fades, and is even through.',
+      'float farFade = 1.0 - smoothstep(CLOUD_FAR_FADE_START_FRACTION * cloudCutoffDistance, cloudCutoffDistance, distance);',
+      'float layerFade = mix(cloudLinearGradient(1.0, 0.9, hf) * cloudLinearGradient(0.0, 0.025, hf) * (0.75 * hf + 0.25), 1.0, stratiform);',
+      'weather.fade = farFade * layerFade;',
+      'weather.detailWeight = 1.0 - smoothstep(CLOUD_DETAIL_FADE_START, CLOUD_DETAIL_FADE_END, distance);',
+      'return weather;',
+    '}',
+
+    'bool midCloudMayHaveDensity(vec3 q, float distance){',
+      'CloudWeather weather = midCloudSampleWeather(q, distance);',
+      'return weather.density * weather.fade > 0.0;',
+    '}',
+
+    'float midCloudDensityCheap(vec3 q, float distance){',
+      'CloudWeather weather = midCloudSampleWeather(q, distance);',
+      'if(weather.density * weather.fade <= 0.0){',
+        'return 0.0;',
+      '}',
+      'float billowy = cloudLinearGradient(0.2, 0.4, weather.heightFraction);',
+      'float modifier = mix(CLOUD_DETAIL_MEAN_WISPY, CLOUD_DETAIL_MEAN_BILLOWY, billowy) * midCloudKey(MID_CLOUD_DETAIL_AMOUNT);',
+      'float density = cloudErodeShape(weather, MID_CLOUD_SHAPE_TILE, midCloudKey(MID_CLOUD_SHAPE_AMOUNT));',
+      'return cloudErodeDetail(density, modifier) * weather.fade * midCloudKey(MID_CLOUD_DENSITY_SCALE);',
+    '}',
+
+    'float midCloudDensityFull(vec3 q, float distance){',
+      'CloudWeather weather = midCloudSampleWeather(q, distance);',
+      'if(weather.density * weather.fade <= 0.0){',
+        'return 0.0;',
+      '}',
+      'float density = cloudErodeShape(weather, MID_CLOUD_SHAPE_TILE, midCloudKey(MID_CLOUD_SHAPE_AMOUNT));',
+      'if(density <= 0.0){',
+        'return 0.0;',
+      '}',
+      'float billowy = cloudLinearGradient(0.2, 0.4, weather.heightFraction);',
+      'float modifier = mix(CLOUD_DETAIL_MEAN_WISPY, CLOUD_DETAIL_MEAN_BILLOWY, billowy);',
+      'if(weather.detailWeight > 0.0){',
+        'float detail = texture(cloudDetailNoise, weather.noisePosition / MID_CLOUD_DETAIL_TILE).r;',
+        'modifier = mix(modifier, mix(pow(detail, 6.0), 1.0 - detail, billowy), weather.detailWeight);',
+      '}',
+      'density = cloudErodeDetail(density, modifier * midCloudKey(MID_CLOUD_DETAIL_AMOUNT));',
+      'return density * weather.fade * midCloudKey(MID_CLOUD_DENSITY_SCALE);',
+    '}',
+
+    '//Both decks together, for the march and its light samples. A point can only be in',
+    '//one deck unless a tower from the low deck punches up into the mid one.',
+    'bool cloudMayHaveDensity(vec3 q, float distance){',
+      'return cloudLowMayHaveDensity(q, distance) || midCloudMayHaveDensity(q, distance);',
+    '}',
+
+    'float cloudDensityCheap(vec3 q, float distance){',
+      'return cloudLowDensityCheap(q, distance) + midCloudDensityCheap(q, distance);',
+    '}',
+
+    'float cloudDensityFull(vec3 q, float distance){',
+      'float heightFraction;',
+      'return cloudLowDensityFull(q, distance, heightFraction) + midCloudDensityFull(q, distance);',
+    '}',
+  ].join('\n')
+};
+
+StarrySky.Materials.Clouds.cloudShadowMap = {
+  uniforms: function(){
+    return {
+      sunPosition: {value: new THREE.Vector3()},
+      moonPosition: {value: new THREE.Vector3()},
+      cloudShadowMapExtent: {value: 64000.0}
+
+      //The cloud-density.glsl uniforms are shared with the march material by
+      //CloudRenderer, so the shadows always belong to the clouds being drawn.
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: function(){
+    let originalGLSL = [
+    'precision highp sampler3D;',
+
+    '//Bakes how much sun and moon light gets through the mid deck, for everything',
+    '//beneath it, into a map of the ground plane around the observer. Each texel is a',
+    '//point in the middle of the deck, at the horizontal position the map covers there;',
+    '//the shadow of the deck along each light is integrated through that point. The',
+    "//march then looks it up where a sample's own ray towards the light crosses the",
+    '//middle of the deck (see cloudShadowMapTransmittance in cloud-march.glsl), and',
+    '//blurs it by reading a coarser mip the further below the deck the sample is.',
+    '//',
+    '//Transmittance goes in the map, never optical depth: blurring a shadow means',
+    '//averaging the LIGHT that arrives from across a patch of cloud, and the mips',
+    '//average whatever is stored. The mean of exp(-tau) is not exp(-mean tau).',
+    '//',
+    "//  r  sun, direct:  exp(-tau), the unscattered beam, sharp but for the sun's own",
+    '//                   half degree',
+    '//  g  sun, diffuse: the rest of what gets through, scattered forward. Diffusion',
+    '//                   theory has the total through a slab at 1 / (1 + 0.75 (1 - g) tau),',
+    '//                   g about 0.85 for droplets. It leaves the base of the deck in a',
+    '//                   wide cone, so it is blurred over about the drop below the deck.',
+    '//  b, a             the same for the moon',
+    '//',
+    '//The map is centred on the observer and moves with them. The wind is already in',
+    '//the density (cloudNoiseOffset), so it is baked fresh every frame.',
+
+    'varying vec2 vUv;',
+
+    'uniform vec3 sunPosition;',
+    'uniform vec3 moonPosition;',
+    'uniform float cloudShadowMapExtent;     //Meters of ground the map spans, edge to edge',
+
+    '//Matches CLOUD_DIFFUSION_K in cloud-march.glsl.',
+    'const float CLOUD_SHADOW_DIFFUSION_K = 0.11;',
+    'const int CLOUD_SHADOW_MAP_SAMPLES = 8;',
+
+    '$cloudDensityFunctions',
+
+    '//Direct and diffuse transmittance through the mid deck, along a light, through the',
+    '//point c in the middle of the deck.',
+    'vec2 cloudShadowMapBake(vec3 c, vec3 light){',
+      'float cosLight = max(dot(light, cloudLocalUp(c)), 0.05);',
+      'float midDepth = midCloudTop() - midCloudBase();',
+      'float pathLength = min(midDepth / cosLight, 8.0 * midDepth);',
+      'float stepLength = pathLength / float(CLOUD_SHADOW_MAP_SAMPLES);',
+      'float opticalDepth = 0.0;',
+      'for(int i = 0; i < CLOUD_SHADOW_MAP_SAMPLES; ++i){',
+        'vec3 q = c + light * ((float(i) + 0.5) * stepLength - 0.5 * pathLength);',
+        'opticalDepth += stepLength * midCloudDensityCheap(q, length(q));',
+      '}',
+      'float direct = exp(-opticalDepth);',
+      'return vec2(direct, max(1.0 / (1.0 + CLOUD_SHADOW_DIFFUSION_K * opticalDepth) - direct, 0.0));',
+    '}',
+
+    'void main(){',
+      '//A point in the middle of the deck, over this texel. The deck is a spherical',
+      '//shell, so it sits a little lower in the local frame away from the observer.',
+      'vec2 xz = (vUv - 0.5) * cloudShadowMapExtent;',
+      'float middle = 0.5 * (midCloudBase() + midCloudTop());',
+      'vec3 c = vec3(xz.x, middle - dot(xz, xz) / (2.0 * cloudObserverRadius), xz.y);',
+
+      'gl_FragColor = vec4(cloudShadowMapBake(c, sunPosition), cloudShadowMapBake(c, moonPosition));',
+    '}',
+    ];
+
+    let updatedLines = [];
+    for(let i = 0, numLines = originalGLSL.length; i < numLines; ++i){
+      updatedLines.push(originalGLSL[i].replace(/\$cloudDensityFunctions/g, StarrySky.Materials.Clouds.cloudDensity.partialFragmentShader));
+    }
+
+    return updatedLines.join('\n');
+  }
+};
+
+StarrySky.Materials.Clouds.cloudGroundShadowMap = {
+  uniforms: function(){
+    return {
+      sunPosition: {value: new THREE.Vector3()},
+      moonPosition: {value: new THREE.Vector3()},
+      groundShadowCascade: {value: new THREE.Vector4(0.0, 0.0, 8000.0, 0.0)},
+      groundShadowCentre: {value: new THREE.Vector2()},
+      groundShadowPlaneHeight: {value: 0.0},
+      groundShadowSunOn: {value: 1.0},
+      groundShadowMoonOn: {value: 0.0}
+
+      //The cloud-density.glsl uniforms are shared with the march material by
+      //CloudRenderer, so the shadows always belong to the clouds being drawn.
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: function(){
+    let originalGLSL = [
+    'precision highp sampler3D;',
+
+    '//Bakes how much sun and moon light gets through BOTH cloud decks, for everything',
+    '//beneath them -- the ground, the sea, every object, and later every sample of air',
+    '//the god rays march through. This is the map the world reads (see',
+    "//starry-world-lighting-pars.glsl); the mid deck's own map (cloud-shadow-map.glsl)",
+    '//stays behind for the clouds.',
+    '//',
+    '//Each texel is a point on a reference plane at the lowest base any low cloud can',
+    "//have (or the mid deck's base when there is no low deck). The light is integrated",
+    '//up from there, through every deck, to the top. A point anywhere below the plane',
+    '//finds its light by projecting itself along the light onto the plane and reading',
+    '//the texel there, which is exact: nothing between it and the plane can shade it.',
+    '//',
+    '//Transmittance goes in the map, never optical depth, for the same reason as the',
+    "//mid deck's map: the mips average the LIGHT that arrives from across a patch of",
+    '//cloud, and the mean of exp(-tau) is not exp(-mean tau).',
+    '//',
+    '//  r  sun, direct:  exp(-tau)',
+    '//  g  sun, diffuse: 1 / (1 + K tau) - direct, the forward scattered rest',
+    '//  b, a             the same for the moon',
+    '//',
+    '//Two cascades in one array texture, one layer each, both centred on the observer:',
+    '//a fine one for the shadows the eye actually resolves, and a wide one for the far',
+    '//ground and the long shadows of a low sun.',
+    '//',
+    '//Each cascade is TOROIDAL in the cloud field. The clouds never change shape -- the',
+    '//wind only slides the whole field (cloudNoiseOffset) -- so a texel is pinned to a',
+    '//place in the field, at uv = fract(field / extent), and stays right however the',
+    '//observer and the wind move. The window it covers is the extent around the',
+    "//place the observer's own ray to the light crosses the plane, so the ground around",
+    '//them reads the fine cascade even under a low sun, whose light reaches the plane',
+    '//kilometres away from it. A texel that the window has wrapped onto a new place is refreshed when',
+    '//CloudRenderer next bakes its strip of rows, a few frames later, out at the edge',
+    '//where the wide cascade has taken over anyway. So each frame bakes a strip, not',
+    '//the whole map.',
+
+    'varying vec2 vUv;',
+
+    'uniform vec3 sunPosition;',
+    'uniform vec3 moonPosition;',
+    'uniform vec4 groundShadowCascade;       //xy the observer in the cloud field (cloudNoiseOffset), meters; z extent, meters',
+    'uniform vec2 groundShadowCentre;        //Centre of the window, sky frame meters from the observer',
+    'uniform float groundShadowPlaneHeight;  //Meters above the observer',
+    'uniform float groundShadowSunOn;        //1 while the sun can light the ground, else 0',
+    'uniform float groundShadowMoonOn;       //1 while the moon can light the ground, else 0',
+
+    '//Matches CLOUD_DIFFUSION_K in cloud-march.glsl and CLOUD_SHADOW_DIFFUSION_K in',
+    '//cloud-shadow-map.glsl.',
+    'const float CLOUD_GROUND_SHADOW_DIFFUSION_K = 0.11;',
+    'const int CLOUD_GROUND_SHADOW_SAMPLES = 24;',
+    '//A grazing light crosses the decks over tens of kilometres; past this the far fade',
+    '//has taken the clouds anyway.',
+    'const float CLOUD_GROUND_SHADOW_MAX_PATH = 60000.0;',
+    '//The lowest a light is taken to stand, as the cosine of its zenith angle: a little',
+    '//over a degree. Must match the floor on cosLight in starryCloudShadowAlong',
+    '//(starry-world-lighting-pars.glsl), which finds its texel along the same ray.',
+    'const float CLOUD_GROUND_SHADOW_MIN_COS_LIGHT = 0.02;',
+
+    '$cloudDensityFunctions',
+
+    '//Height span that holds any cloud at all, so no sample is spent in empty air.',
+    'vec2 cloudGroundShadowSpan(){',
+      'float bottom = 1e9;',
+      'float top = -1e9;',
+      'if(cloudCoverage > 0.0){',
+        'bottom = cloudShellBaseHeight();',
+        'top = cloudShellTopHeight();',
+      '}',
+      'if(midCloudCoverage > 0.0){',
+        'bottom = min(bottom, midCloudBase());',
+        'top = max(top, midCloudTop());',
+      '}',
+      'return vec2(bottom, top);',
+    '}',
+
+    '//Direct and diffuse transmittance through every deck, along a light, up from the',
+    '//point c on the reference plane.',
+    'vec2 cloudGroundShadowBake(vec3 c, vec3 light){',
+      'vec2 span = cloudGroundShadowSpan();',
+      'if(span.y <= span.x){',
+        'return vec2(1.0, 0.0);',
+      '}',
+      'vec3 up = cloudLocalUp(c);',
+      'float cosLight = dot(light, up);',
+      '//A light lower than the floor is marched as if it stood AT the floor, direction and',
+      '//all. Flooring the cosine alone left the samples running along the real light, over',
+      "//a path measured for the floored one: a setting sun's samples never climbed as far",
+      '//as the cloud base, found clear air, and the ground went from deep shadow to fully',
+      '//lit over the last degree of every sunset -- at <sky-speed> 800 a flash of red',
+      '//sunlight eight frames long (measured 2026-11-09: the mean beam over 3km of ground',
+      '//0.03 with the sun 2 degrees up, 0.21 at 0.14 degrees, 1.0 at 0.06). And "up" is',
+      '//the vertical at this texel, tens of kilometres from the observer, where the sun is',
+      '//up to half a degree higher or lower than it is for them: the far texels of the wide',
+      "//cascade let go first, which showed as the deck's mean climbing a second earlier.",
+      'if(cosLight < CLOUD_GROUND_SHADOW_MIN_COS_LIGHT){',
+        'vec3 level = light - cosLight * up;',
+        'float levelLength = length(level);',
+        'if(levelLength < 1e-4){',
+          '//Straight below: nothing of this light arrives, and nothing reads it.',
+          'return vec2(1.0, 0.0);',
+        '}',
+        'cosLight = CLOUD_GROUND_SHADOW_MIN_COS_LIGHT;',
+        'light = (level / levelLength) * sqrt(1.0 - cosLight * cosLight) + cosLight * up;',
+      '}',
+      'float h = cloudHeight(c);',
+      'float start = max(span.x - h, 0.0) / cosLight;',
+      'float end = min(max(span.y - h, 0.0) / cosLight, CLOUD_GROUND_SHADOW_MAX_PATH);',
+      'if(end <= start){',
+        'return vec2(1.0, 0.0);',
+      '}',
+      'float stepLength = (end - start) / float(CLOUD_GROUND_SHADOW_SAMPLES);',
+      'float opticalDepth = 0.0;',
+      'for(int i = 0; i < CLOUD_GROUND_SHADOW_SAMPLES; ++i){',
+        'vec3 q = c + light * (start + (float(i) + 0.5) * stepLength);',
+        'opticalDepth += stepLength * cloudDensityCheap(q, length(q));',
+      '}',
+      'float direct = exp(-opticalDepth);',
+      'return vec2(direct, max(1.0 / (1.0 + CLOUD_GROUND_SHADOW_DIFFUSION_K * opticalDepth) - direct, 0.0));',
+    '}',
+
+    'void main(){',
+      "//The place in the field this texel is pinned to, nearest the window's centre, and",
+      '//so where it is in the frame around the observer. Then a point on the reference plane there;',
+      '//the plane is a spherical shell, so it sits a little lower away from the observer.',
+      'float extent = groundShadowCascade.z;',
+      'vec2 xz = vUv * extent - groundShadowCascade.xy;',
+      'xz -= extent * floor((xz - groundShadowCentre) / extent + 0.5);',
+      'vec3 c = vec3(xz.x, groundShadowPlaneHeight - dot(xz, xz) / (2.0 * cloudObserverRadius), xz.y);',
+
+      'vec2 sun = groundShadowSunOn > 0.5 ? cloudGroundShadowBake(c, sunPosition) : vec2(1.0, 0.0);',
+      'vec2 moon = groundShadowMoonOn > 0.5 ? cloudGroundShadowBake(c, moonPosition) : vec2(1.0, 0.0);',
+      'gl_FragColor = vec4(sun, moon);',
+    '}',
+    ];
+
+    let updatedLines = [];
+    for(let i = 0, numLines = originalGLSL.length; i < numLines; ++i){
+      updatedLines.push(originalGLSL[i].replace(/\$cloudDensityFunctions/g, StarrySky.Materials.Clouds.cloudDensity.partialFragmentShader));
+    }
+
+    return updatedLines.join('\n');
+  }
+};
+
+StarrySky.Materials.Clouds.cloudMarch = {
+  uniforms: function(){
+    return {
+      sunPosition: {value: new THREE.Vector3()},
+      moonPosition: {value: new THREE.Vector3()},
+      sunHorizonFade: {value: 1.0},
+      moonHorizonFade: {value: 1.0},
+      scatteringSunIntensity: {value: 20.0},
+      scatteringMoonIntensity: {value: 1.4},
+      moonLightColor: {value: new THREE.Vector3()},
+      mieInscatteringSum: {value: null},
+      rayleighInscatteringSum: {value: null},
+      transmittance: {value: null},
+      blueNoiseTexture: {value: null},
+      numberOfCloudMarchSteps: {value: 32.0},
+      cloudShadowMap: {value: null},
+      cloudShadowMapExtent: {value: 64000.0},
+
+      //cloud-density.glsl
+      cloudBaseNoise: {value: null},
+      cloudDetailNoise: {value: null},
+      cloudWeatherMap: {value: null},
+      cloudCoverage: {value: 0.5},
+      cloudType: {value: 0.5},
+      cloudStartHeight: {value: 1000.0},
+      cloudEndHeight: {value: 2500.0},
+      cloudFadeInEndPercent: {value: 0.1},
+      cloudFadeOutStartPercent: {value: 0.9},
+      cloudCutoffDistance: {value: 160000.0},
+      cloudObserverRadius: {value: 6366700.0},
+      cloudNoiseOffset: {value: new THREE.Vector2()},
+      cloudWindDirection: {value: new THREE.Vector2(1.0, 0.0)},
+      midCloudCoverage: {value: 0.0},
+      midCloudType: {value: 0.0},
+      midCloudHeight: {value: 4000.0},
+
+      cloudJitter: {value: new THREE.Vector2()},
+      cloudMarchTexelSize: {value: new THREE.Vector2()},
+      cloudFrame: {value: 0.0},
+      cloudCheckerboardParity: {value: -1},
+      cloudAmortizeSide: {value: 0},
+      cloudAmortizeOffscreenSide: {value: 0},
+      cloudAmortizeFrame: {value: 0},
+      cloudAmortizeOffset: {value: [0, 0]},
+      cloudAmortizeMerge: {value: false},
+      cloudAmortizePacked: {value: null},
+      cloudAmortizePackedDepth: {value: null},
+      cloudAmortizeHistory: {value: null},
+      cloudAmortizeHistoryDepth: {value: null},
+      cloudAmortizeShift: {value: new THREE.Vector3()},
+      cloudAmortizeHeight: {value: 1500.0},
+      cloudAmortizeMidHeight: {value: 4000.0},
+      cloudAmortizeMidSplit: {value: 1e9},
+      cloudViewForward: {value: new THREE.Vector3(0.0, 0.0, 1.0)},
+      cloudViewCosHalfAngle: {value: -1.0},
+      cloudAmbientPass: {value: false},
+      cloudMidSkyPass: {value: false},
+      cloudPreviousMap: {value: null},
+      cloudMidSkyMap: {value: null},
+      cloudAmbientMap: {value: null},
+      cloudGroundAlbedo: {value: new THREE.Vector3(0.05, 0.02, 0.0)}
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: function(atmosphereFunctions){
+    let originalGLSL = [
+    'precision highp sampler3D;',
+
+    '//Clouds are marched into a view independent map of the upper hemisphere rather',
+    '//than per screen pixel. One map then serves the sky dome, the sun pass, the moon',
+    '//pass and both eyes in VR, and turning your head needs no reprojection at all.',
+    '//This pass marches the map at half resolution; cloud-resolve.glsl then upsamples',
+    '//it with a temporal filter. What the clouds ARE -- coverage, species, noise -- lives',
+    '//in cloud-density.glsl, shared with the cloud shadow map; this file is only about',
+    '//marching through them and lighting them.',
+    '//',
+    '//The map is a stereographic projection from the nadir, which needs no trig in',
+    '//either direction and is conformal, so texels stay square. It puts twice as many',
+    '//texels per degree on the horizon as at the zenith -- the horizon is where clouds',
+    '//are foreshortened and where people actually look. THETA_MAX is 94 degrees from',
+    '//the zenith, so four degrees below the horizon are kept as a guard band for the',
+    '//bilinear filter. CLOUD_MAP_K = tan(THETA_MAX / 2), and it must match the',
+    '//constant of the same name in cloud-resolve.glsl, atmosphere-pass.glsl and',
+    '//CloudRenderer.js.',
+
+    'varying vec2 vUv;',
+
+    'uniform vec3 sunPosition;',
+    'uniform vec3 moonPosition;',
+    'uniform float sunHorizonFade;',
+    'uniform float moonHorizonFade;',
+    'uniform float scatteringMoonIntensity;',
+    'uniform float scatteringSunIntensity;',
+    'uniform vec3 moonLightColor;',
+    'uniform sampler3D mieInscatteringSum;',
+    'uniform sampler3D rayleighInscatteringSum;',
+    'uniform sampler2D transmittance;',
+    'uniform sampler2D blueNoiseTexture;',
+    'uniform float numberOfCloudMarchSteps;',
+
+    '//Map and temporal parameters',
+    'uniform vec2 cloudJitter;           //Sub texel offset this frame, in march texels, [-0.5, 0.5]',
+    'uniform vec2 cloudMarchTexelSize;   //1 / march map size',
+    'uniform float cloudFrame;           //Frame counter, drives the temporal blue noise walk',
+    '//Checkerboard: the march target is half as wide as the march map, and each texel of it',
+    '//marches one of a horizontal pair -- the left one where the row plus this parity is even,',
+    '//the right one where it is odd. The resolve knows the pattern and fills the gaps from',
+    '//the neighbours and the history. -1 marches every texel, as the mid deck pass does.',
+    'uniform int cloudCheckerboardParity;',
+
+    '//Sky light (cloudMeanSkyRadiance). Each frame this same material is drawn twice more',
+    '//before the march: into a 32^2 map of the mid deck alone (cloudMidSkyPass: the low deck',
+    '//switched off, no jitter), and into three texels holding the mean radiance of three',
+    '//skies (cloudAmbientPass). The march reads those texels back.',
+    '//Amortized march (cloudAmortizeSide > 0, in place of the checkerboard). The march map is',
+    '//kept from frame to frame: each frame marches one texel in every side x side block, in',
+    '//Bayer order so the fresh texels of consecutive frames sit far apart, and carries every',
+    "//other texel over from last frame's map, moved along with the wind and the camera exactly",
+    '//as the resolve moves its history.',
+    '//',
+    '//IN TWO PASSES, AND THAT IS NOT OPTIONAL. Marching one texel in sixteen in place leaves',
+    '//nearly every warp holding one marching fragment, so nearly every warp pays for the whole',
+    '//march: measured at 4K, 1/16 of the rays cost 84% of the time. So the march draws into a',
+    '//PACKED target, one fragment per block, every fragment working; then the merge pass (same',
+    '//material, cloudAmortizeMerge) writes the full map, taking the packed sample where this',
+    '//frame marched and the carried history everywhere else. Off screen blocks skip whole',
+    '//cycles in coarse tiles, so the skipping is coherent across a warp too. Every texel is marched again within side^2 frames,',
+    '//which bounds how stale it can get. Directions off screen -- needed only by reflections,',
+    '//the environment capture and the ground, which all see the map blurred -- use the wider',
+    '//offscreen side and are refreshed that much less often. Lighting is three quarters of the',
+    '//march, and none of it changes faster than the clouds drift.',
+    'uniform int cloudAmortizeSide;            //0: off',
+    'uniform int cloudAmortizeOffscreenSide;',
+    'uniform int cloudAmortizeFrame;',
+    "uniform ivec2 cloudAmortizeOffset;        //This frame's texel within each block (the Bayer position of frame % side^2)",
+    'uniform bool cloudAmortizeMerge;          //The merge pass, see main()',
+    "uniform sampler2D cloudAmortizePacked;    //This frame's packed march, one texel per block",
+    'uniform sampler2D cloudAmortizePackedDepth;',
+    "uniform sampler2D cloudAmortizeHistory;      //Last frame's march map",
+    'uniform sampler2D cloudAmortizeHistoryDepth; //...and its depths, km',
+    'uniform vec3 cloudAmortizeShift;          //Camera motion minus wind motion since last frame, sky frame, meters',
+    'uniform float cloudAmortizeHeight;        //Middle of the low deck, meters above the observer',
+    'uniform float cloudAmortizeMidHeight;     //Middle of the mid deck',
+    'uniform float cloudAmortizeMidSplit;      //Cloud above this moves with the mid deck',
+    'uniform vec3 cloudViewForward;            //Camera forward, sky frame',
+    'uniform float cloudViewCosHalfAngle;      //cos of the half angle of the cone counted as on screen',
+
+    'uniform bool cloudAmbientPass;',
+    'uniform bool cloudMidSkyPass;',
+    "uniform sampler2D cloudPreviousMap;  //Last frame's resolved map, both decks",
+    "uniform sampler2D cloudMidSkyMap;    //Last frame's mid deck alone",
+    'uniform sampler2D cloudAmbientMap;   //3 x 1, see cloudMeanSkyRadiance',
+    'uniform vec3 cloudGroundAlbedo;      //<sky-ground-color>, linear',
+
+    '//A second output: how far away the cloud in each texel is, for the temporal resolve',
+    '//to reproject it by (cloud-resolve.glsl). Kilometres, so a half float holds it to a',
+    '//tenth of a percent. Written as 0 where there is no cloud.',
+    'layout(location = 1) out highp vec4 cloudDepthOutput;',
+    'float cloudMarchDepth = 0.0;',
+    '//The march map texel this fragment stands for, which is not gl_FragCoord under the checkerboard.',
+    'ivec2 cloudMarchTexel;',
+
+    'const float CLOUD_MAP_K = 1.0723687100246826;',
+    'const float GOLDEN_RATIO_CONJUGATE = 0.61803398875;',
+
+    '//Step length is ADAPTIVE. Inside cloud a step is the tag layer thickness divided by',
+    '//<sky-cloud-raymarch-steps> (47m by default), growing with distance by this many',
+    '//meters per meter so far clouds, which are small on screen, cost less. The old',
+    '//march spread a fixed step count over the whole path through the layer, which at',
+    '//low elevations is 15 to 60km -- steps of 250m and more, three or four samples',
+    '//across a kilometre wide cumulus, and the banding and shimmer that came with it.',
+    'const float CLOUD_STEP_GROWTH = 0.004;',
+
+    '//Through clear air the march strides this many steps at a time on the cheap',
+    '//density, after this many empty samples in a row, and backs up when it lands in',
+    '//cloud so the leading edge is still met at the fine step.',
+    'const float CLOUD_EMPTY_STRIDE = 3.0;',
+    'const int CLOUD_EMPTY_RUN_BEFORE_STRIDE = 2;',
+
+    '//Hard ceiling on loop iterations. Opaque cloud ends the march early, and clear air',
+    '//is crossed in strides, so this is rarely reached; when it is, it is on grazing',
+    '//rays out at the horizon where the clouds have already faded into the haze.',
+    'const int MAX_CLOUD_MARCH_STEPS = 192;',
+
+    '//The lit skin of a cloud is only 5 to 20m deep, but out past 12km a step is 160m',
+    '//and more, so the first sample inside a cloud landed anywhere from its sunlit face',
+    "//to well inside it, wherever this frame's jitter put it -- the far clouds shimmered",
+    '//even with the sky stopped. So on entering a cloud the march bisects back to its',
+    '//surface on the cheap density and comes through the skin at this fraction of the',
+    '//base step, at every distance, until the view transmittance falls below',
+    '//CLOUD_SKIN_TRANSMITTANCE. Measured against letting the skin step grow with',
+    '//distance (a quarter of the grown step) and stopping at 0.5: that was about 5% of',
+    '//the frame, this about 20%, for a third less horizon shimmer again.',
+    'const float CLOUD_SKIN_STEP_FRACTION = 0.5;',
+    'const float CLOUD_SKIN_TRANSMITTANCE = 0.2;',
+    'const int CLOUD_SKIN_BISECTIONS = 4;',
+
+    '$atmosphericFunctions',
+
+    '$cloudDensityFunctions',
+
+    'float henyeyGreenstein(float g, float cosTheta){',
+      'float t = 1.0 + g * g - 2.0 * g * cosTheta;',
+      'return ONE_OVER_FOUR_PI * (1.0 - g * g) / (t * sqrt(t));',
+    '}',
+
+    '//Two lobe phase function (takram three-clouds): a forward lobe for the bright',
+    '//silver edges towards the sun and a gentle backward lobe for the lit faces away',
+    '//from it. attenuation scales both g towards isotropic for the higher multiple',
+    '//scattering octaves, which have been scattered round too many times to remember',
+    '//where the light came from.',
+    'const float CLOUD_PHASE_FORWARD_G = 0.7;',
+    'const float CLOUD_PHASE_BACKWARD_G = -0.2;',
+    'const float CLOUD_PHASE_MIX = 0.5;',
+    'float cloudPhase(float cosTheta, float attenuation){',
+      'return mix(henyeyGreenstein(CLOUD_PHASE_FORWARD_G * attenuation, cosTheta), henyeyGreenstein(CLOUD_PHASE_BACKWARD_G * attenuation, cosTheta), CLOUD_PHASE_MIX);',
+    '}',
+
+    "//Multiple scattering, Wrenninge's octaves (Oz: The Great and Volumetric, 2013) as in",
+    '//Frostbite, Nubis and takram: each octave carries half the energy of the one before,',
+    '//sees half the optical depth to the light, and half the anisotropy. Eight octaves is',
+    "//takram's high preset. It is the far octaves that let light soak deep into a thick",
+    '//cloud, so its shadow side glows grey instead of going black; with only two, the',
+    '//missing energy had to be put back by hand with gain knobs.',
+    '//',
+    '//Deep inside a big cloud even eight octaves fall short: they decay exponentially,',
+    '//and 1.5km of cumulus between a base and the sun is an optical depth of about 45,',
+    '//where the last octave is down to 1/128 * e^-0.35. Diffusion theory has the true',
+    '//asymptote, a transmission of 1 / (1 + 0.75 (1 - g) tau) through a slab, with g',
+    '//about 0.85 for cloud droplets -- 17% at tau 45, which is why the base of a sunlit',
+    '//cumulus is grey rather than black. Without it the bases were lit by the blue sky',
+    '//alone and read as translucent blue.',
+    '//',
+    '//At full strength, though, it took over from a tau of about 3 and lit every shadow',
+    '//side and base at a quarter of a sunlit face, well ahead of the octaves (at the',
+    '//tau of 16 the density probe finds under a cumulus, 0.029 against 0.007). The slab',
+    '//transmission is the light that makes it out through the far side; the radiance',
+    '//scattered at a point inside is less. CLOUD_DIFFUSION_WEIGHT scales it down, so the',
+    '//floor only catches the deep interior and the lit skin keeps the octaves.',
+    '//',
+    '//Returned split in two, the first octave and everything else, since the two see the',
+    "//mid deck's shadow at different sharpness (midCloudShadow).",
+    'const int CLOUD_MS_OCTAVES = 8;',
+    'const float CLOUD_DIFFUSION_K = 0.11;',
+    'const float CLOUD_DIFFUSION_WEIGHT = 0.5;',
+    '//',
+    '//The phase of each octave depends only on the angle between the ray and the light,',
+    '//which is the same at every step of a ray, so cloudPhaseOctaves works them out once per',
+    '//ray and light: sixteen Henyey-Greensteins, each with a square root and a divide, had',
+    '//been evaluated again at every lit step.',
+    'void cloudPhaseOctaves(float cosTheta, out float phases[CLOUD_MS_OCTAVES]){',
+      'float c = 1.0;',
+      'for(int i = 0; i < CLOUD_MS_OCTAVES; ++i){',
+        'phases[i] = cloudPhase(cosTheta, c);',
+        'c *= 0.5;',
+      '}',
+    '}',
+
+    'vec2 cloudMultipleScattering(float opticalDepth, float phases[CLOUD_MS_OCTAVES]){',
+      'float scattering = 0.0;',
+      'float a = 1.0;',
+      'float b = 1.0;',
+      'for(int i = 0; i < CLOUD_MS_OCTAVES; ++i){',
+        'scattering += a * exp(-opticalDepth * b) * phases[i];',
+        'a *= 0.5;',
+        'b *= 0.5;',
+      '}',
+      'float single = exp(-opticalDepth) * phases[0];',
+      'scattering = max(scattering, CLOUD_DIFFUSION_WEIGHT * ONE_OVER_FOUR_PI / (1.0 + CLOUD_DIFFUSION_K * opticalDepth));',
+      'return vec2(single, scattering - single);',
+    '}',
+
+    '//Optical depth from a point towards a light. Five segments, each twice the length of',
+    '//the one before (40m to 640m, 1.24km in all), the first two on the full density so',
+    '//neighbouring billows shade each other, the rest on the cheap one. Towering species',
+    '//add a long segment that reaches up through the tower (longReach grows with the',
+    "//species' depth; 1 for cumulus, which does not need it). Each sample sits at the",
+    '//middle of its segment. They used to slide along it from frame to frame, for the',
+    '//temporal filter to integrate, but under a base, at a tau near 16, exp(-tau) swings',
+    '//so far with where the samples land that the filter left a mottle of light and dark',
+    '//cells across it; midpoints showed no banding in its place.',
+    'float cloudLightOpticalDepth(vec3 p, vec3 light, float t, float longReach){',
+      'float opticalDepth = 40.0 * cloudDensityFull(p + light * 20.0, t)',
+        '+ 80.0 * cloudDensityFull(p + light * 80.0, t)',
+        '+ 160.0 * cloudDensityCheap(p + light * 200.0, t)',
+        '+ 320.0 * cloudDensityCheap(p + light * 440.0, t)',
+        '+ 640.0 * cloudDensityCheap(p + light * 920.0, t);',
+      'if(longReach > 1.0){',
+        'float longLength = 1800.0 * (longReach - 1.0);',
+        'opticalDepth += longLength * cloudDensityCheap(p + light * (1240.0 + 0.5 * longLength), t);',
+      '}',
+      'return opticalDepth;',
+    '}',
+
+    '//How much of a light gets through the mid deck to a point below it, from the shadow',
+    '//map (cloud-shadow-map.glsl). Two answers: sharp for the light scattered once, near',
+    '//the surface of the cloud it lands on, and soft for the multiple scattering, which',
+    '//has wandered a few hundred meters through that cloud first and so no longer knows',
+    '//exactly where the shadow edge was. Read sharp everywhere, shadow lanes ran straight',
+    '//through the bodies of the cumulus below.',
+    '//',
+    '//Each part is blurred by its own physics, by reading a coarser mip:',
+    '//  direct   the unscattered beam, blurred by the size of the light, 0.27 degrees',
+    '//           in radius for the sun and moon alike -- 10 to 20m at 2km -- but by no',
+    '//           less than CLOUD_DIRECT_SHADOW_MIN_BLUR. At its true sharpness the dappled',
+    '//           sunlight through an altocumulus deck lay on the cumulus below as flat',
+    '//           warm and grey patches with hard edges, which read as a posterized palette.',
+    '//  diffuse  scattered forward through the deck and out of its base in a wide,',
+    '//           nearly Lambertian cone, so a point below sees it averaged over a disk',
+    "//           about as wide as its drop below the deck: half of a Lambertian disk's",
+    '//           light arrives from within a radius equal to the drop',
+    '//  interior the multiple scattering octaves also see the direct beam smeared over',
+    '//           CLOUD_INTERIOR_SHADOW_BLUR, the scale light diffuses over inside cumulus.',
+    '//           The transport mean free path there is 1 / (sigma (1 - g)), 70 to 130m,',
+    '//           and diffused light spreads sideways about as far as it has gone in: a',
+    '//           kilometre or so into the bodies we see. 250m, the scale of the skin,',
+    '//           still printed the altocumulus pattern on them.',
+    '//The first, exact form sampled the deck at five points: its diffuse floor could not',
+    '//blur (five points kilometres apart only average five unrelated spots), and the',
+    '//sharp direct beam cut every edge anyway.',
+    'uniform sampler2D cloudShadowMap;',
+    'uniform float cloudShadowMapExtent;     //Meters of ground the map spans, edge to edge',
+    'const float CLOUD_LIGHT_ANGULAR_RADIUS = 0.00465;',
+    'const float CLOUD_INTERIOR_SHADOW_BLUR = 1000.0;',
+    'const float CLOUD_DIRECT_SHADOW_MIN_BLUR = 150.0;',
+    'vec2 midCloudShadow(vec3 p, vec3 light, bool isMoon){',
+      'if(midCloudCoverage <= 0.0){',
+        'return vec2(1.0);',
+      '}',
+      'float h = cloudHeight(p);',
+      '//Inside the deck, its own cells shade each other through the light march.',
+      'if(h >= midCloudBase()){',
+        'return vec2(1.0);',
+      '}',
+      'float middle = 0.5 * (midCloudBase() + midCloudTop());',
+      'float cosLight = max(dot(light, cloudLocalUp(p)), 0.05);',
+      'float drop = middle - h;',
+      'float reach = drop / cosLight;',
+      'vec2 uv = (p.xz + light.xz * reach) / cloudShadowMapExtent + 0.5;',
+      'float texel = cloudShadowMapExtent / float(textureSize(cloudShadowMap, 0).x);',
+
+      '//Mip level for a blur of this radius: a mip texel is its diameter.',
+      'float directRadius = max(reach * CLOUD_LIGHT_ANGULAR_RADIUS, CLOUD_DIRECT_SHADOW_MIN_BLUR);',
+      'float lodDirect = log2(max(2.0 * directRadius / texel, 1.0));',
+      'float lodInterior = log2(max(2.0 * max(directRadius, CLOUD_INTERIOR_SHADOW_BLUR) / texel, 1.0));',
+      'float lodDiffuse = log2(max(2.0 * drop / texel, 1.0));',
+      'vec4 sharp = textureLod(cloudShadowMap, uv, lodDirect);',
+      'vec4 interior = textureLod(cloudShadowMap, uv, lodInterior);',
+      'vec4 diffuse = textureLod(cloudShadowMap, uv, lodDiffuse);',
+
+      "//Past the edge of the map, the deck's mean over the whole map. The map grows as the",
+      '//light gets lower (CloudRenderer), so this is only ever for far clouds; over a narrow',
+      '//band at the edge it cut sunset cumulus into hard orange and grey patches.',
+      'vec4 mean = textureLod(cloudShadowMap, vec2(0.5), 16.0);',
+      'float outside = smoothstep(0.3, 0.5, max(abs(uv.x - 0.5), abs(uv.y - 0.5)));',
+      'sharp = mix(sharp, mean, outside);',
+      'interior = mix(interior, mean, outside);',
+      'diffuse = mix(diffuse, mean, outside);',
+
+      'vec2 d = isMoon ? vec2(sharp.b, interior.b) : vec2(sharp.r, interior.r);',
+      'return d + (isMoon ? diffuse.a : diffuse.g);',
+    '}',
+
+    '//Sky radiance towards a direction, from the same inscattering tables and in the same',
+    '//units as the sky itself (and the fog below), for one light.',
+    'vec3 cloudSkyRadiance(vec3 direction, vec3 lightPosition, float yObserver, sampler3D mieTable, sampler3D rayleighTable){',
+      'vec3 uv3 = vec3(parameterizationOfCosOfViewZenithToX(max(direction.y, 0.0)), yObserver, parameterizationOfCosOfSourceZenithToZ(lightPosition.y));',
+      'float cosTheta = dot(direction, lightPosition);',
+      'float miePhase = miePhaseFunction(cosTheta);',
+      '//Soft cap on the Mie peak, as for the fog: one of these samples landing near the',
+      '//sun would otherwise have it dominate the whole average.',
+      'miePhase = miePhase / (1.0 + miePhase * 0.1);',
+      'return miePhase * texture(mieTable, uv3).rgb + rayleighPhaseFunction(cosTheta) * texture(rayleighTable, uv3).rgb;',
+    '}',
+
+    "//The sky's own light, with the same fades as the sky pass and the fog below.",
+    'vec3 cloudSkySunLight(){',
+      'return vec3(sunHorizonFade * sunHorizonFade * smoothstep(-0.10, -0.02, sunPosition.y) * scatteringSunIntensity);',
+    '}',
+
+    'vec3 cloudSkyMoonLight(){',
+      'return moonHorizonFade * moonHorizonFade * smoothstep(-0.10, -0.02, moonPosition.y) * scatteringMoonIntensity * moonLightColor;',
+    '}',
+
+    '//Mean radiance of the upper hemisphere as it actually looks from where the light',
+    '//lands, in three versions, one per texel of cloudAmbientMap:',
+    '//  0  the clear sky: what the mid deck sees, with nothing above it',
+    '//  1  the clear sky behind the mid deck: what the low clouds see. It was the clear sky',
+    '//     alone, so after sunset a cumulus under an altocumulus deck glowing pink could',
+    '//     not see the glow and stayed a dark silhouette.',
+    "//  2  everything, from last frame's resolved map: what the ground sees, for the bounce",
+    '//     light under the clouds.',
+    '//Not the resolved map for the low clouds as well: that is the view from the ground, of',
+    '//the dark undersides of the cumulus, and near the horizon mostly of cumulus -- none of',
+    '//which a cumulus two kilometres up can see. Tried: it darkened every cloud, and took',
+    '//the bright twilight horizon away from them.',
+    '//',
+    "//The maps are premultiplied and in the sky's own units, so each direction is",
+    '//sky (1 - a) + rgb. Clouds lit by other clouds is a feedback loop, but a stable one:',
+    '//sky light is at most half of what lights a cloud, so it settles in a frame or two.',
+    '//Over 144 directions uniform in solid angle (twelve rings evenly spaced in the cosine',
+    '//of the zenith angle): altocumulus cells are small enough that a dozen directions, as',
+    '//there were, would flicker as they drifted across.',
+    'vec3 cloudMeanSkyRadiance(int sky){',
+      'float yObserver = parameterizationOfHeightToY(cloudObserverRadius * METERS_TO_KM);',
+      'vec3 sunLight = cloudSkySunLight();',
+      'vec3 moonLight = cloudSkyMoonLight();',
+      'vec3 sum = vec3(0.0);',
+      'for(int ring = 0; ring < 12; ++ring){',
+        'float y = (float(ring) + 0.5) / 12.0;',
+        'float r = sqrt(1.0 - y * y);',
+        'for(int k = 0; k < 12; ++k){',
+          'float phi = PI_TIMES_TWO * (float(k) + 0.5 * float(ring & 1)) / 12.0;',
+          'vec3 direction = vec3(r * cos(phi), y, r * sin(phi));',
+          'vec3 skyLight = sunLight * cloudSkyRadiance(direction, sunPosition, yObserver, mieInscatteringSum, rayleighInscatteringSum);',
+          'skyLight += moonLight * cloudSkyRadiance(direction, moonPosition, yObserver, mieInscatteringSum, rayleighInscatteringSum);',
+          'vec2 uv = 0.5 + 0.5 * direction.xz / ((1.0 + direction.y) * CLOUD_MAP_K);',
+          'vec4 cloud = vec4(0.0);',
+          'if(sky == 1){',
+            'cloud = textureLod(cloudMidSkyMap, uv, 0.0);',
+          '}',
+          'else if(sky == 2){',
+            'cloud = textureLod(cloudPreviousMap, uv, 0.0);',
+          '}',
+          'sum += skyLight * (1.0 - cloud.a) + cloud.rgb;',
+        '}',
+      '}',
+      'return sum / 144.0;',
+    '}',
+
+    'vec4 cloudRayMarcher(vec3 rayDirection, vec3 sunSourceColor, vec3 moonSourceColor, vec3 midSunSourceColor, vec3 midMoonSourceColor){',
+      'float mu = rayDirection.y;',
+      '//The ray crosses the low shell and then the mid one. Where they do not overlap the',
+      '//march jumps the clear air between them (gapStart to gapEnd).',
+      'const float CLOUD_NO_INTERVAL = 1e30;',
+      'float lowStart = CLOUD_NO_INTERVAL;',
+      'float lowEnd = -CLOUD_NO_INTERVAL;',
+      'if(cloudCoverage > 0.0 && !cloudMidSkyPass){',
+        'lowStart = cloudDistanceToHeight(mu, cloudShellBaseHeight());',
+        'lowEnd = cloudDistanceToHeight(mu, cloudShellTopHeight());',
+      '}',
+      'float midStart = CLOUD_NO_INTERVAL;',
+      'float midEnd = -CLOUD_NO_INTERVAL;',
+      'if(midCloudCoverage > 0.0){',
+        'midStart = cloudDistanceToHeight(mu, midCloudBase());',
+        'midEnd = cloudDistanceToHeight(mu, midCloudTop());',
+      '}',
+      'float tStart = min(lowStart, midStart);',
+      'float tEnd = min(max(lowEnd, midEnd), cloudCutoffDistance);',
+      'if(tStart >= tEnd){',
+        'return vec4(0.0);',
+      '}',
+      'float gapStart = lowEnd;',
+      'float gapEnd = midStart;',
+      'float midSwitch = midStart;',
+
+      '//See CLOUD_STEP_GROWTH. <sky-cloud-raymarch-steps> is how many steps cross a',
+      '//1500m cumulus, 47m at the default of 32; towering species step coarser',
+      '//(cloudStepScale in cloud-density.glsl).',
+      'const float CLOUD_STEP_REFERENCE_DEPTH = 1500.0;',
+      'float baseStep = CLOUD_STEP_REFERENCE_DEPTH * cloudStepScale() / numberOfCloudMarchSteps;',
+      '//How far the long shadow samples reach: 1 for cumulus, 5.5 for a 10km tower.',
+      'float longShadowReach = max((cloudSpeciesTop(cloudType) - cloudSpeciesBase(cloudType)) / 1800.0, 1.0);',
+
+      'float rayTransmittance = 1.0;',
+      'vec3 luminance = vec3(0.0);',
+
+      '//Transmittance weighted mean depth, for atmospheric perspective. First contact',
+      '//put the fog at the leading wisp, which under-fogs the body behind it -- badly so',
+      '//for clouds a hundred kilometres out, where the body can be kilometres deeper.',
+      'float depthWeightSum = 0.0;',
+      'float weightedDepth = 0.0;',
+
+      '// Dual-light path: compute sun and moon contributions independently and',
+      '// sum them at each step, so nothing jumps where the sun hands over to the moon.',
+      '// Skip flags are uniform across all pixels, so the branch is free.',
+      '//',
+      '// Sign convention: light positions are direction vectors FROM origin TO',
+      '// sun/moon. rayDirection is camera-into-scene. cosViewLight = dot(rayDir,',
+      '// lightDir) is the cos of the scattering angle: +1 = looking AT light',
+      '// (forward peak / silver), -1 = looking away (backward lobe).',
+      'bool computeSun = dot(sunSourceColor + midSunSourceColor, vec3(1.0)) > 0.0;',
+      'bool computeMoon = dot(moonSourceColor + midMoonSourceColor, vec3(1.0)) > 0.0;',
+      'float cosViewSunLight = dot(rayDirection, sunPosition);',
+      'float cosViewMoonLight = dot(rayDirection, moonPosition);',
+      'float sunPhases[CLOUD_MS_OCTAVES];',
+      'float moonPhases[CLOUD_MS_OCTAVES];',
+      'cloudPhaseOctaves(cosViewSunLight, sunPhases);',
+      'cloudPhaseOctaves(cosViewMoonLight, moonPhases);',
+
+      '//Jitter starting position using blue noise (before the loop). Full-step',
+      '//jitter is required -- half-step let visible banding rings through. The',
+      '//buzz that full jitter leaves behind is what the TAA resolve averages out:',
+      '//blue noise in space, plus a golden ratio walk in time, so every texel',
+      '//visits [0, 1) evenly across frames instead of repeating one offset.',
+      'float cloudBlueNoise = fract(texelFetch(blueNoiseTexture, cloudMarchTexel % 128, 0).r + cloudFrame * GOLDEN_RATIO_CONJUGATE);',
+      'float t = tStart + cloudBlueNoise * max(baseStep, tStart * CLOUD_STEP_GROWTH);',
+
+      "//Sky light, in the sky's own units: the mean radiance of the upper hemisphere, from",
+      '//the same tables and with the same fades as the sky and the fog. Same for every',
+      '//step of this ray, so worked out once. It used to be the hemisphere light that',
+      '//lights the scene, which is gamma encoded and normalized to its own maximum --',
+      '//no fixed relation to the sun at all, and the source of the grey-blue cast.',
+      'float yObserver = parameterizationOfHeightToY(cloudObserverRadius * METERS_TO_KM);',
+      'float fogGateSun = smoothstep(-0.10, -0.02, sunPosition.y);',
+      'float fogGateMoon = smoothstep(-0.10, -0.02, moonPosition.y);',
+      'vec3 clearSkyRadiance = texelFetch(cloudAmbientMap, ivec2(0, 0), 0).rgb;',
+      'vec3 midSkyRadiance = texelFetch(cloudAmbientMap, ivec2(1, 0), 0).rgb;',
+      'vec3 meanSkyRadiance = texelFetch(cloudAmbientMap, ivec2(2, 0), 0).rgb;',
+
+      '//Light reflected up off the ground, for the cloud bases: the ground is lit by the',
+      '//sun and moon through the atmosphere and by the whole sky (irradiance pi times its',
+      "//mean radiance), and the sun's share is thinned by the clouds' own shadow, one",
+      '//minus the coverage (takram). A Lambertian ground sends back albedo * E / pi, evenly',
+      "//over the lower hemisphere. The albedo is the scene's own <sky-ground-color>, as the",
+      "//scene's lighting uses it. It was a fixed 0.3, pale sand, ten times the default dark",
+      '//soil: bounce was two thirds of what lit the darkest cloud, and lifted every',
+      '//shadowed base until the clouds spanned 3.5x from shade to sunlit top instead of the',
+      '//5 to 8x of real cumulus.',
+      'const float CLOUD_SKY_OCCLUSION_SOFTNESS = 0.25;',
+      'vec3 sunGroundIrradiance = vec3(0.0);',
+      'if(computeSun){',
+        'sunGroundIrradiance += sunSourceColor * max(sunPosition.y, 0.0) * texture(transmittance, vec2(parameterizationOfCosOfViewZenithToX(max(sunPosition.y, 0.0)), yObserver)).rgb;',
+      '}',
+      'if(computeMoon){',
+        'sunGroundIrradiance += moonSourceColor * max(moonPosition.y, 0.0) * texture(transmittance, vec2(parameterizationOfCosOfViewZenithToX(max(moonPosition.y, 0.0)), yObserver)).rgb;',
+      '}',
+      'vec3 groundRadiance = cloudGroundAlbedo * (meanSkyRadiance + (1.0 - cloudCoverage) * (1.0 - midCloudCoverage) * sunGroundIrradiance / PI);',
+
+      'int emptyRun = 0;',
+      '//For the skin (see CLOUD_SKIN_STEP_FRACTION): how far the last step went, whether',
+      '//the last sample was clear air, and where a bisected surface was found.',
+      'float lastStep = 0.0;',
+      'bool wasEmpty = true;',
+      'float approachEnd = -1.0;',
+      'float skinStep = CLOUD_SKIN_STEP_FRACTION * baseStep;',
+      '//A sheet has no skin: altostratus at 0.008/m has a mean free path of 125m, and',
+      '//crossing it in the 23m steps meant for the 5 to 20m lit skin of a cumulus made an',
+      '//overcast of it cost half as much again as the whole low deck. In the mid deck the',
+      '//step is kept to at least half a mean free path, as much as the deck is a sheet;',
+      '//altocumulus is unaffected.',
+      'float midSheetStep = midCloudType * 0.5 / midCloudKey(MID_CLOUD_DENSITY_SCALE);',
+      'for(int i = 0; i < MAX_CLOUD_MARCH_STEPS; ++i){',
+        'if(t >= tEnd){',
+          'break;',
+        '}',
+        "//Clear air between the decks: jump to the mid deck's base, jittered like the start",
+        '//of the march, and let the skin bisection find the first cell from there.',
+        'if(t > gapStart && t < gapEnd){',
+          'float jump = cloudBlueNoise * max(baseStep, gapEnd * CLOUD_STEP_GROWTH);',
+          't = gapEnd + jump;',
+          'lastStep = jump;',
+          'wasEmpty = true;',
+          'emptyRun = 0;',
+          'continue;',
+        '}',
+        'vec3 currentPosition = rayDirection * t;',
+        '//Deeper into a cloud, whatever lies further along is seen through less and less',
+        '//of it, so the step can open up as the view transmittance falls -- up to 3x once',
+        '//the ray is mostly occluded.',
+        'float rayDeltaT = max(baseStep, t * CLOUD_STEP_GROWTH) * (3.0 - 2.0 * rayTransmittance);',
+        '//Coming up to a surface found by bisection, or in the skin just past it, step fine.',
+        'bool inSkin = t < approachEnd + skinStep || (!wasEmpty && rayTransmittance > CLOUD_SKIN_TRANSMITTANCE);',
+        'if(inSkin){',
+          'rayDeltaT = min(rayDeltaT, skinStep);',
+        '}',
+        'if(midSheetStep > 0.0 && t >= midSwitch && cloudHeight(rayDirection * t) >= midCloudBase()){',
+          'rayDeltaT = max(rayDeltaT, midSheetStep);',
+        '}',
+
+        '//Empty-space skip on the weather alone, which bounds the full density (the noise',
+        '//only ever erodes). A miss means there is nothing to light at this sample. In a',
+        '//long run of clear air, stride further.',
+        'if(!cloudMayHaveDensity(currentPosition, t)){',
+          '++emptyRun;',
+          'wasEmpty = true;',
+          'lastStep = (emptyRun > CLOUD_EMPTY_RUN_BEFORE_STRIDE && !inSkin) ? CLOUD_EMPTY_STRIDE * rayDeltaT : rayDeltaT;',
+          't += lastStep;',
+          'continue;',
+        '}',
+        'if(emptyRun > CLOUD_EMPTY_RUN_BEFORE_STRIDE && !inSkin){',
+          "//A long stride may have jumped over the cloud's leading edge; back up to one",
+          '//fine step past the last empty sample and come in at normal pace.',
+          'emptyRun = 0;',
+          't -= (CLOUD_EMPTY_STRIDE - 1.0) * rayDeltaT;',
+          'lastStep = rayDeltaT;',
+          'continue;',
+        '}',
+        'emptyRun = 0;',
+
+        'float extinction = cloudDensityFull(currentPosition, t);',
+        '//Just entered a cloud on a step longer than the skin step: find its surface',
+        '//between the last clear sample and here, then come back in through the skin',
+        '//from just outside it, jittered by a skin step rather than a whole step.',
+        'if(extinction > 0.0 && wasEmpty && lastStep > 1.01 * skinStep){',
+          'float outside = t - lastStep;',
+          'float inside = t;',
+          'for(int k = 0; k < CLOUD_SKIN_BISECTIONS; ++k){',
+            'float middle = 0.5 * (outside + inside);',
+            'if(cloudDensityCheap(rayDirection * middle, middle) > 0.0){',
+              'inside = middle;',
+            '}',
+            'else{',
+              'outside = middle;',
+            '}',
+          '}',
+          'approachEnd = inside;',
+          't = outside + cloudBlueNoise * skinStep;',
+          'lastStep = 0.0;',
+          'continue;',
+        '}',
+        'wasEmpty = extinction <= 0.0;',
+        'lastStep = rayDeltaT;',
+        'if(extinction > 0.0){',
+          "//Per-sample atmospheric transmittance, looked up at this sample's own",
+          '//altitude and against its own local vertical -- a cloud far out on the',
+          '//curve of the Earth sees the sun at a different elevation than we do.',
+          'vec3 localUp = cloudLocalUp(currentPosition);',
+          'float yLightSrc = parameterizationOfHeightToY((cloudObserverRadius + cloudHeight(currentPosition)) * METERS_TO_KM);',
+
+          "//Above the mid deck's base, its own horizon fade (see main).",
+          'bool inMidDeck = t >= midSwitch && cloudHeight(currentPosition) >= midCloudBase();',
+          "//Each light's block is compiled in only when CloudRenderer asks for it",
+          "//(CLOUD_SUN_LIGHT, CLOUD_MOON_LIGHT). Skipped at run time, the moon's block",
+          '//still cost a quarter of the frame by day -- it made the shader bigger, and a',
+          '//bigger shader keeps fewer pixels in flight -- so there are three builds, and',
+          '//both lights share one only through twilight.',
+          'vec3 radiance = vec3(0.0);',
+          '#ifdef CLOUD_SUN_LIGHT',
+          'if(computeSun){',
+            'vec2 uvSun = vec2(parameterizationOfCosOfViewZenithToX(max(dot(sunPosition, localUp), 0.0)), yLightSrc);',
+            'vec3 sunLight = (inMidDeck ? midSunSourceColor : sunSourceColor) * texture(transmittance, uvSun).rgb;',
+            'float sunOpticalDepth = cloudLightOpticalDepth(currentPosition, sunPosition, t, longShadowReach);',
+            'radiance += sunLight * dot(cloudMultipleScattering(sunOpticalDepth, sunPhases), midCloudShadow(currentPosition, sunPosition, false));',
+          '}',
+          '#endif',
+          '#ifdef CLOUD_MOON_LIGHT',
+          'if(computeMoon){',
+            'vec2 uvMoon = vec2(parameterizationOfCosOfViewZenithToX(max(dot(moonPosition, localUp), 0.0)), yLightSrc);',
+            'vec3 moonLight = (inMidDeck ? midMoonSourceColor : moonSourceColor) * texture(transmittance, uvMoon).rgb;',
+            'float moonOpticalDepth = cloudLightOpticalDepth(currentPosition, moonPosition, t, longShadowReach);',
+            'radiance += moonLight * dot(cloudMultipleScattering(moonOpticalDepth, moonPhases), midCloudShadow(currentPosition, moonPosition, true));',
+          '}',
+          '#endif',
+
+          '//Sky light: in-scattered isotropically from the upper hemisphere, 2 pi of',
+          '//solid angle at a phase of 1 / (4 pi), so half the mean radiance -- through',
+          '//whatever cloud lies above this point, 100m, 150m and 350m segments on the',
+          '//cheap density. takram scales by the height fraction instead, which lit the',
+          '//base of a 5km tower like the base of a small cumulus. Diffuse light arrives',
+          '//from the whole hemisphere and scatters on through, so it sees a softened',
+          '//extinction, like the far octaves (CLOUD_SKY_OCCLUSION_SOFTNESS).',
+          '//',
+          '//Three segments here and three below, not two: with two, a point flipped',
+          '//between lit and occluded as one sample moved in or out of cloud, and shaded',
+          '//bases broke into flat patches, a posterized palette. Jittering two samples',
+          '//instead smoothed them for free but nearly doubled the frame to frame flicker;',
+          '//five and four fixed ones cost 15 to 35% for no more smoothness than these.',
+          'float skyOpticalDepth = 100.0 * cloudDensityCheap(currentPosition + localUp * 50.0, t) + 150.0 * cloudDensityCheap(currentPosition + localUp * 175.0, t) + 350.0 * cloudDensityCheap(currentPosition + localUp * 425.0, t);',
+          'radiance += 0.5 * (inMidDeck ? clearSkyRadiance : midSkyRadiance) * exp(-CLOUD_SKY_OCCLUSION_SOFTNESS * skyOpticalDepth);',
+
+          '//Ground bounce, from the lower hemisphere the same way, through whatever cloud',
+          '//lies below this point.',
+          'float groundOpticalDepth = 80.0 * cloudDensityCheap(currentPosition - localUp * 40.0, t) + 100.0 * cloudDensityCheap(currentPosition - localUp * 130.0, t) + 120.0 * cloudDensityCheap(currentPosition - localUp * 240.0, t);',
+          'radiance += 0.5 * groundRadiance * exp(-groundOpticalDepth);',
+
+          '//Powder (Schneider): the thinnest wisps have too little cloud around them to',
+          "//scatter much light back out towards us. takram's form, keyed on the local",
+          '//extinction, so it only ever darkens the tenuous fringes -- at the density of',
+          "//a cloud's body it is 1.",
+          'radiance *= 1.0 - 0.8 * exp(-extinction * 150.0);',
+
+          '//Energy conserving step integration (Hillaire, Frostbite 2016): the exact',
+          '//integral over the step of a constant source, (S - S T) / sigma_t, with the',
+          '//scattering coefficient equal to the extinction (cloud droplets barely absorb).',
+          'float stepTransmittance = exp(-extinction * rayDeltaT);',
+          'luminance += rayTransmittance * radiance * (1.0 - stepTransmittance);',
+          'weightedDepth += t * rayTransmittance * (1.0 - stepTransmittance);',
+          'depthWeightSum += rayTransmittance * (1.0 - stepTransmittance);',
+          'rayTransmittance *= stepTransmittance;',
+
+          '//Past 1% nothing further along the ray can show -- and whatever the ray still',
+          '//had left is taken as blocked. Stopping with the 1% still stored let the sun',
+          '//through the thickest cumulus: the sky pass shows the sun disk at (1 - a), and',
+          '//1% of a disk thousands of times brighter than the cloud is a bright, crisp',
+          '//edged disk sitting in the middle of it. Thin cloud still lets it through at',
+          '//exp(-tau), the watery sun, since it never gets down here.',
+          'if(rayTransmittance < 0.01){',
+            'rayTransmittance = 0.0;',
+            'break;',
+          '}',
+        '}',
+        't += rayDeltaT;',
+      '}',
+
+      'if(depthWeightSum > 0.0){',
+        '//Proper atmospheric perspective using the Elek/Chalmers LUT subtraction:',
+        '//  S(viewer->cloud) = S(viewer->inf) - T(viewer->cloud) * S(cloud->inf)',
+        "//The inscattering LUTs don't have earth shadow baked in (that's applied",
+        '//post-hoc in linearAtmosphericPass), so this naturally gives shadow-free',
+        '//fog for the viewer-to-cloud path.',
+        '//',
+        '//Both ends are looked up with their OWN view zenith: along a straight ray the',
+        '//angle to the local vertical opens up by the distance over the planet radius,',
+        "//which is a degree and a half for a cloud 150km out. Reusing the observer's",
+        '//angle at the far end is what made distant clouds sit in the wrong fog.',
+        'float meanDepth = weightedDepth / depthWeightSum;',
+        'cloudMarchDepth = meanDepth;',
+        'vec3 cloudPoint = rayDirection * meanDepth;',
+        'vec3 cloudUp = cloudLocalUp(cloudPoint);',
+        'float observerR = cloudObserverRadius * METERS_TO_KM;',
+        'float cloudR = observerR + cloudHeight(cloudPoint) * METERS_TO_KM;',
+        'float xParamObs = parameterizationOfCosOfViewZenithToX(max(mu, 0.0));',
+        'float xParamCloud = parameterizationOfCosOfViewZenithToX(max(dot(rayDirection, cloudUp), 0.0));',
+        'float yObs = parameterizationOfHeightToY(observerR);',
+        'float yCloud = parameterizationOfHeightToY(cloudR);',
+
+        '//Viewer-to-cloud transmittance: T(v->c) = T(v->inf) / T(c->inf)',
+        'vec3 T_obs = texture(transmittance, vec2(xParamObs, yObs)).rgb;',
+        'vec3 T_cloud = texture(transmittance, vec2(xParamCloud, yCloud)).rgb;',
+        'vec3 T_path = T_obs / max(T_cloud, vec3(0.001));',
+
+        '//Attenuate cloud luminance by viewer-to-cloud extinction',
+        'luminance *= T_path;',
+
+        '//Compute inscattering along viewer-to-cloud path for sun',
+        'float zSun = parameterizationOfCosOfSourceZenithToZ(sunPosition.y);',
+        'vec3 uv3ObsSun = vec3(xParamObs, yObs, zSun);',
+        'vec3 uv3CloudSun = vec3(xParamCloud, yCloud, parameterizationOfCosOfSourceZenithToZ(dot(sunPosition, cloudUp)));',
+        'vec3 fogMieSun = max(texture(mieInscatteringSum, uv3ObsSun).rgb - T_path * texture(mieInscatteringSum, uv3CloudSun).rgb, vec3(0.0));',
+        'vec3 fogRaySun = max(texture(rayleighInscatteringSum, uv3ObsSun).rgb - T_path * texture(rayleighInscatteringSum, uv3CloudSun).rgb, vec3(0.0));',
+        'float cosViewSun = dot(rayDirection, sunPosition);',
+        '// Soft-saturate the Mie phase peak on the viewer->cloud fog inscatter',
+        '// path. miePhaseFunction (Cornette-Shanks, g~0.76) peaks at ~50 at',
+        '// cos=1 (looking toward the sun), which produced the "arc light" /',
+        '// "edges glowing" behaviour at sunset where the short fog path',
+        '// multiplied by the unbounded peak overwhelmed cloud silhouettes.',
+        '// Soft form `x / (1 + x/CAP)` smoothly asymptotes to CAP=10 with',
+        '// no kink -- at cos=1 reduces ~50->8.3, at cos=0.9 reduces ~4.6->3.2,',
+        '// perpendicular angles unaffected. Hard min(x, 10) would create a',
+        '// visible ring at the cap transition.',
+        'float miePhaseSun = miePhaseFunction(cosViewSun);',
+        'float cappedMiePhaseSun = miePhaseSun / (1.0 + miePhaseSun * 0.1);',
+        '// Extra smoothstep gate on cloud-fog (in addition to sunHorizonFade^2):',
+        '// C++ horizonFade only zeros at sun 18 deg below horizon, so at nautical',
+        '// twilight (sun -6 deg to -10 deg) sunHorizonFade is still 0.4-0.7. Squared',
+        '// and times scatteringSunIntensity (default 20), the fog term gets a',
+        '// ~3-10x multiplier on dim-blue Rayleigh LUT values -- visible blue',
+        '// tint on cloud bodies even with sky still nearly black. The sky',
+        '// pass uses sunHorizonFade^2 unchanged because it SHOULD glow during',
+        "// astronomical twilight; clouds shouldn't pick up the same scatter",
+        "// since they're being viewed against an already-near-dark sky.",
+        '// Cuts fog at sun -6 deg (smoothstep -0.10 -> -0.02 in y units, ~ -5.7 deg -> -1.1 deg).',
+        'vec3 fogSun = sunHorizonFade * sunHorizonFade * fogGateSun * scatteringSunIntensity * (cappedMiePhaseSun * fogMieSun + rayleighPhaseFunction(cosViewSun) * fogRaySun);',
+
+        '//Compute inscattering along viewer-to-cloud path for moon',
+        'float zMoon = parameterizationOfCosOfSourceZenithToZ(moonPosition.y);',
+        'vec3 uv3ObsMoon = vec3(xParamObs, yObs, zMoon);',
+        'vec3 uv3CloudMoon = vec3(xParamCloud, yCloud, parameterizationOfCosOfSourceZenithToZ(dot(moonPosition, cloudUp)));',
+        'vec3 fogMieMoon = max(texture(mieInscatteringSum, uv3ObsMoon).rgb - T_path * texture(mieInscatteringSum, uv3CloudMoon).rgb, vec3(0.0));',
+        'vec3 fogRayMoon = max(texture(rayleighInscatteringSum, uv3ObsMoon).rgb - T_path * texture(rayleighInscatteringSum, uv3CloudMoon).rgb, vec3(0.0));',
+        'float cosViewMoon = dot(rayDirection, moonPosition);',
+        '// Same soft-cap as the sun path -- moonlight is dimmer overall but the',
+        '// forward Mie peak still produces a visible bright halo around the',
+        '// moon when looking through cloud fog at low altitude. Same fog gate',
+        '// as sun for symmetric behavior -- moon fog dies when moon is well',
+        '// below horizon rather than persisting via permissive C++ horizonFade.',
+        'float miePhaseMoon = miePhaseFunction(cosViewMoon);',
+        'float cappedMiePhaseMoon = miePhaseMoon / (1.0 + miePhaseMoon * 0.1);',
+        'vec3 fogMoon = moonHorizonFade * moonHorizonFade * fogGateMoon * scatteringMoonIntensity * moonLightColor * (cappedMiePhaseMoon * fogMieMoon + rayleighPhaseFunction(cosViewMoon) * fogRayMoon);',
+
+        '//The cloud light is already premultiplied (see the step integration), but the',
+        '//fog in front of the cloud is a radiance, so it is weighted by how much of this',
+        '//texel the cloud covers -- where the cloud is thin, the sky behind it already',
+        '//carries this stretch of air.',
+        'luminance += (fogSun + fogMoon) * (1.0 - rayTransmittance);',
+      '}',
+
+      '//No final * max(sunHorizonFade, moonHorizonFade): sun/moonSourceColor',
+      '//are already faded via sunCloudFade/moonCloudFade in main() (so direct +',
+      '//MS terms fade naturally), and fogSun/fogMoon carry their own ^2 fade.',
+      '//Multiplying again here produced double-fade (fade*fade for direct,',
+      '//fade^3 for fog) which collapsed twilight clouds to near-black before',
+      '//the sun had even crossed the horizon.',
+      'return vec4(luminance, 1.0 - rayTransmittance);',
+    '}',
+
+    'vec3 cloudMapDirection(vec2 uv){',
+      'vec2 p = (2.0 * uv - 1.0) * CLOUD_MAP_K;',
+      'float pSquared = dot(p, p);',
+      'return vec3(2.0 * p.x, 1.0 - pSquared, 2.0 * p.y) / (1.0 + pSquared);',
+    '}',
+
+    '//Catmull-Rom in nine bilinear taps (Jimenez, Filmic SMAA), as the resolve fetches its',
+    '//history. A carried texel is resampled at a fractional offset every frame until it is',
+    '//marched again, up to side^2 frames later; bilinear softened it on each of those, and',
+    '//sixteen of them wiped out the cauliflower detail that makes cumulus read as cumulus.',
+    'vec4 cloudAmortizeHistoryFetch(vec2 uv){',
+      'vec2 size = 1.0 / cloudMarchTexelSize;',
+      'vec2 samplePosition = uv * size;',
+      'vec2 texPos1 = floor(samplePosition - 0.5) + 0.5;',
+      'vec2 f = samplePosition - texPos1;',
+      'vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));',
+      'vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);',
+      'vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));',
+      'vec2 w3 = f * f * (-0.5 + 0.5 * f);',
+      'vec2 w12 = w1 + w2;',
+      'vec2 offset12 = w2 / w12;',
+      'vec2 texPos0 = (texPos1 - 1.0) / size;',
+      'vec2 texPos3 = (texPos1 + 2.0) / size;',
+      'vec2 texPos12 = (texPos1 + offset12) / size;',
+      'vec4 result = textureLod(cloudAmortizeHistory, vec2(texPos0.x, texPos0.y), 0.0) * w0.x * w0.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos12.x, texPos0.y), 0.0) * w12.x * w0.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos3.x, texPos0.y), 0.0) * w3.x * w0.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos0.x, texPos12.y), 0.0) * w0.x * w12.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos12.x, texPos12.y), 0.0) * w12.x * w12.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos3.x, texPos12.y), 0.0) * w3.x * w12.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos0.x, texPos3.y), 0.0) * w0.x * w3.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos12.x, texPos3.y), 0.0) * w12.x * w3.y',
+        '+ textureLod(cloudAmortizeHistory, vec2(texPos3.x, texPos3.y), 0.0) * w3.x * w3.y;',
+      '//Negative lobes must not push radiance or opacity below zero, nor opacity past one.',
+      'result = max(result, vec4(0.0));',
+      'result.a = min(result.a, 1.0);',
+      'return result;',
+    '}',
+
+    '//The merge pass of the amortized march, one fragment per texel of the full map: this',
+    "//frame's packed sample where there is one, otherwise last frame's map carried along by the",
+    "//wind and the camera -- the resolve's reprojection, one deck height per texel.",
+    'void cloudAmortizeMergeTexel(){',
+      'ivec2 texel = ivec2(gl_FragCoord.xy);',
+      'ivec2 block = texel / cloudAmortizeSide;',
+      'vec4 packedDepth = texelFetch(cloudAmortizePackedDepth, block, 0);',
+      'if(texel - block * cloudAmortizeSide == cloudAmortizeOffset && packedDepth.b > 0.5){',
+        'gl_FragColor = texelFetch(cloudAmortizePacked, block, 0);',
+        'cloudDepthOutput = packedDepth;',
+        'return;',
+      '}',
+      'vec3 direction = cloudMapDirection((vec2(texel) + 0.5) * cloudMarchTexelSize);',
+      'if(direction.y <= 0.0){',
+        'gl_FragColor = vec4(0.0);',
+        'cloudDepthOutput = vec4(0.0);',
+        'return;',
+      '}',
+      'float r = cloudObserverRadius;',
+      'float mu = max(direction.y, 0.0);',
+      'float h = cloudAmortizeHeight;',
+      'float lastDepth = texelFetch(cloudAmortizeHistoryDepth, texel, 0).r * 1000.0;',
+      'if(lastDepth > 0.0){',
+        'float hitHeight = sqrt(r * r + lastDepth * lastDepth + 2.0 * r * lastDepth * mu) - r;',
+        'h = hitHeight > cloudAmortizeMidSplit ? cloudAmortizeMidHeight : h;',
+      '}',
+      'float depth = min(-r * mu + sqrt(r * r * mu * mu + 2.0 * r * h + h * h), cloudCutoffDistance);',
+      'vec3 previousDirection = normalize(direction * depth + cloudAmortizeShift);',
+      'vec2 previousUV = 0.5 + 0.5 * previousDirection.xz / ((1.0 + previousDirection.y) * CLOUD_MAP_K);',
+      'vec2 previousP = 2.0 * previousUV - 1.0;',
+      'if(previousDirection.y > 0.0 && dot(previousP, previousP) <= 1.0){',
+        'gl_FragColor = cloudAmortizeHistoryFetch(previousUV);',
+        'cloudDepthOutput = texelFetch(cloudAmortizeHistoryDepth, ivec2(previousUV / cloudMarchTexelSize), 0);',
+        'return;',
+      '}',
+      "//Came in over the edge of the map: the nearest thing marched is this block's own sample.",
+      'gl_FragColor = texelFetch(cloudAmortizePacked, block, 0);',
+      'cloudDepthOutput = packedDepth;',
+    '}',
+
+    'void main(){',
+      'if(cloudAmbientPass){',
+        'gl_FragColor = vec4(cloudMeanSkyRadiance(int(gl_FragCoord.x)), 1.0);',
+        'cloudDepthOutput = vec4(0.0);',
+        'return;',
+      '}',
+
+      "//Direction for this texel, nudged by this frame's sub texel jitter so that the",
+      "//resolve pass accumulates genuinely new sample positions over time. The mid deck's",
+      '//own little map is not resolved, so it goes without.',
+      'if(cloudAmortizeMerge){',
+        'cloudAmortizeMergeTexel();',
+        'return;',
+      '}',
+
+      'cloudMarchTexel = ivec2(gl_FragCoord.xy);',
+      'vec2 uv = vUv;',
+      'if(cloudAmortizeSide > 0 && !cloudMidSkyPass){',
+        "//Packed: this fragment is one block, and marches that block's texel for this frame.",
+        'ivec2 block = cloudMarchTexel;',
+        'cloudMarchTexel = block * cloudAmortizeSide + cloudAmortizeOffset;',
+        'int k = cloudAmortizeOffscreenSide / cloudAmortizeSide;',
+        'if(k > 1){',
+          'vec3 centreDirection = cloudMapDirection((vec2(cloudMarchTexel) + 0.5) * cloudMarchTexelSize);',
+          'if(dot(centreDirection, cloudViewForward) <= cloudViewCosHalfAngle){',
+            '//Off screen: march only one cycle in k * k, the tiles of 8 x 8 blocks taking turns.',
+            'int cycle = cloudAmortizeFrame / (cloudAmortizeSide * cloudAmortizeSide);',
+            'int tilePhase = ((block.x >> 3) + 3 * (block.y >> 3)) % (k * k);',
+            'if(cycle % (k * k) != tilePhase){',
+              'gl_FragColor = vec4(0.0);',
+              'cloudDepthOutput = vec4(0.0);   //.b = 0: no sample, the merge carries the history',
+              'return;',
+            '}',
+          '}',
+        '}',
+        'uv = (vec2(cloudMarchTexel) + 0.5 + cloudJitter) * cloudMarchTexelSize;',
+      '}',
+      'else if(!cloudMidSkyPass){',
+        'if(cloudCheckerboardParity >= 0){',
+          'cloudMarchTexel.x = 2 * cloudMarchTexel.x + ((cloudMarchTexel.y + cloudCheckerboardParity) & 1);',
+        '}',
+        'uv = (vec2(cloudMarchTexel) + 0.5 + cloudJitter) * cloudMarchTexelSize;',
+      '}',
+      'vec2 p = (2.0 * uv - 1.0) * CLOUD_MAP_K;',
+      'float pSquared = dot(p, p);',
+      'vec3 rayDirection = vec3(2.0 * p.x, 1.0 - pSquared, 2.0 * p.y) / (1.0 + pSquared);',
+
+      '//Clouds only exist above the horizon, and the guard band below it stays empty.',
+      'if(rayDirection.y <= 0.0){',
+        'gl_FragColor = vec4(0.0);',
+        'cloudDepthOutput = vec4(0.0);',
+        'return;',
+      '}',
+
+
+      '//Cloud-illumination strength uses CLOUD-LOCAL horizon, not world horizon.',
+      '//A cloud at altitude h has its horizon dipped below the world horizon by',
+      '//sqrt(2h/R_earth) (small-angle approximation). For default 1000-2500m',
+      '//clouds the dip is ~1.34deg; for 10km cirrus, ~3.2deg. So a moon at',
+      '//-2deg world-elevation is still fully above a 10km cirrus local horizon',
+      '//and should be lighting it even though it appears to be below horizon',
+      '//from the ground observer perspective. The previous sunPosition.y-based',
+      '//fade got this wrong (clouds went dark as soon as the light source',
+      '//crossed the world horizon, regardless of cloud altitude).',
+      '//',
+      '//Above the cloud local horizon: full intensity (clouds are 3D',
+      '//scatterers, not flat surfaces, so no Lambert cosine). Below: smoothstep',
+      '//fades over a ~5.7deg band so the transition is soft. The atmospheric',
+      '//transmittance LUT inside the marcher still reddens the light at low',
+      '//sun, so sunset color comes through correctly without needing fade',
+      '//gymnastics here.',
+      'float cloudMidHeightKm = (cloudSpeciesBase(cloudType) + cloudSpeciesTop(cloudType)) * 0.0005;',
+      'float cloudHorizonDip = sqrt(2.0 * cloudMidHeightKm / RADIUS_OF_EARTH);',
+      'float effectiveSunY = sunPosition.y + cloudHorizonDip;',
+      'float effectiveMoonY = moonPosition.y + cloudHorizonDip;',
+      'float sunCloudFade = smoothstep(-0.1, 0.05, effectiveSunY);',
+      'float moonCloudFade = smoothstep(-0.1, 0.05, effectiveMoonY);',
+      '//The mid deck sits higher, so it keeps the light a few minutes longer after sunset.',
+      'float midCloudHorizonDip = sqrt(2.0 * (midCloudBase() + midCloudTop()) * 0.0005 / RADIUS_OF_EARTH);',
+      'float midSunCloudFade = smoothstep(-0.1, 0.05, sunPosition.y + midCloudHorizonDip);',
+      'float midMoonCloudFade = smoothstep(-0.1, 0.05, moonPosition.y + midCloudHorizonDip);',
+
+      '//Pre-transmittance source colors. Pass these into the cloud marcher',
+      '//unmodified -- the marcher re-applies atmospheric transmittance',
+      '//per-cloud-sample (which is the physically correct place since each',
+      '//cloud sample is at a different altitude with a different path length',
+      '//to the sun/moon).',
+      'vec3 sunSourceColor = scatteringSunIntensity * vec3(1.0) * sunCloudFade;',
+      '//The moon lights clouds with the same weight it lights the sky with, exactly as the',
+      '//sun does: a moonlit scene is a dimmer copy of a daylit one, so moonlit cumulus',
+      '//stands out silver against a dark sky the same way white cumulus stands out by',
+      '//day. The old 0.3 (tuned against the retired density) left clouds as near black',
+      '//silhouettes beside a bright gibbous moon.',
+      'vec3 moonSourceColor = scatteringMoonIntensity * moonLightColor * moonCloudFade;',
+      'vec3 midSunSourceColor = scatteringSunIntensity * vec3(1.0) * midSunCloudFade;',
+      'vec3 midMoonSourceColor = scatteringMoonIntensity * moonLightColor * midMoonCloudFade;',
+
+      '//The ray starts at the camera, which is the origin of the cloud frame. The sky',
+      '//dome used to start it at the dome vertex, which pushed the origin 5km out along',
+      '//the horizontal view direction and quietly stretched the cloud field towards the',
+      '//horizon. Where the camera is over the ground rides in cloudNoiseOffset.',
+      'vec4 cloud = cloudRayMarcher(rayDirection, sunSourceColor, moonSourceColor, midSunSourceColor, midMoonSourceColor);',
+      'cloudDepthOutput = vec4(cloudMarchDepth * METERS_TO_KM, 0.0, 1.0, 1.0);   //.b = 1: a real sample',
+
+      '//Stored premultiplied, (L * a, a), and composited as sky * (1 - a) + rgb. It has',
+      '//to be premultiplied BEFORE anything filters the map: the temporal resolve',
+      '//averages texels over frames and the sky samples them bilinearly, and wherever',
+      '//cloud meets clear sky avg(L) * avg(a) comes out well short of avg(L * a).',
+      "//The march's integral, the sum of T (1 - e^(-sigma dt)) L, is ALREADY L * a, so",
+      '//it goes out as it is. Multiplying by a again, as this used to, squared the',
+      '//opacity of every translucent edge: thin cloud came out dark and eaten away.',
+      'gl_FragColor = cloud;',
+    '}',
+
+    ];
+
+    let updatedLines = [];
+    for(let i = 0, numLines = originalGLSL.length; i < numLines; ++i){
+      let updatedGLSL = originalGLSL[i].replace(/\$atmosphericFunctions/g, atmosphereFunctions);
+      updatedGLSL = updatedGLSL.replace(/\$cloudDensityFunctions/g, StarrySky.Materials.Clouds.cloudDensity.partialFragmentShader);
+      updatedLines.push(updatedGLSL);
+    }
+
+    return updatedLines.join('\n');
+  }
+};
+
+StarrySky.Materials.Clouds.cloudResolve = {
+  uniforms: function(){
+    return {
+      cloudMarchMap: {value: null},
+      cloudHistoryMap: {value: null},
+      cloudJitter: {value: new THREE.Vector2()},
+      cloudMarchSize: {value: new THREE.Vector2()},
+      cloudMarchTexelSize: {value: new THREE.Vector2()},
+      cloudReprojectionShift: {value: new THREE.Vector3()},
+      cloudReprojectionHeight: {value: 1750.0},
+      cloudMidReprojectionHeight: {value: 4500.0},
+      cloudMidSplitHeight: {value: 1e9},
+      cloudMarchDepth: {value: null},
+      cloudEarthRadius: {value: 6366700.0},
+      cloudCutoffDistance: {value: 40000.0},
+      cloudHistoryBlend: {value: 1.0},
+      cloudResolveSize: {value: new THREE.Vector2()},
+      cloudCheckerboardParity: {value: -1}
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: [
+    '//Temporal resolve for the cloud map. Upsamples the half resolution march map to',
+    '//the full map and folds it into the history, so the blue noise jitter in the',
+    '//march averages away into a smooth, very slightly soft image.',
+    '//',
+    '//Because the map is indexed by direction rather than by screen pixel, turning',
+    '//the head moves nothing in it. The only reprojection left is for things that',
+    '//genuinely move the clouds relative to the viewer: the wind, and the camera',
+    '//walking around underneath them.',
+
+    'varying vec2 vUv;',
+
+    'uniform sampler2D cloudMarchMap;',
+    'uniform sampler2D cloudHistoryMap;',
+    "uniform vec2 cloudJitter;             //This frame's march jitter, in march texels",
+    'uniform vec2 cloudMarchSize;          //March map size in texels',
+    'uniform vec2 cloudMarchTexelSize;     //1 / march map size',
+    'uniform vec3 cloudReprojectionShift;  //Camera motion minus wind motion since last frame, sky frame, meters',
+    'uniform float cloudReprojectionHeight;//Middle of the low deck, meters above the observer',
+    'uniform float cloudMidReprojectionHeight; //Middle of the mid deck, meters above the observer',
+    'uniform float cloudMidSplitHeight;    //Cloud found above this is reprojected with the mid deck, meters',
+    "uniform sampler2D cloudMarchDepth;    //The march's second output: distance to the cloud in each texel, km, 0 for none",
+    'uniform float cloudEarthRadius;       //Meters',
+    'uniform float cloudCutoffDistance;    //Meters',
+    'uniform float cloudHistoryBlend;      //Weight of the new frame where this frame has a sample right here. 1.0 discards the history.',
+    'uniform vec2 cloudResolveSize;        //Resolve (output) map size in texels',
+    'uniform int cloudCheckerboardParity;  //-1 when every march texel was marched; see cloud-march.glsl',
+
+    '//Must match CLOUD_MAP_K in cloud-march.glsl, atmosphere-pass.glsl and CloudRenderer.js',
+    'const float CLOUD_MAP_K = 1.0723687100246826;',
+
+    '//How far outside the local min/max the history may sit before it is clipped, in',
+    '//standard deviations. Lower rejects ghosts harder but lets more of the march noise',
+    '//through; 1.25 is the usual compromise for noisy half resolution inputs.',
+    'const float CLOUD_TAA_VARIANCE_GAMMA = 1.25;',
+
+    "//Falloff of a march sample's weight with its distance from this texel, in output",
+    '//texels: exp(-k * d^2), the usual Gaussian fit to Blackman-Harris. The march map is',
+    "//half resolution, so on any one frame a texel's nearest sample sits anywhere up to",
+    '//about 1.4 output texels away. Weighting by that distance, rather than handing',
+    '//every texel the same bilinear blend of its neighbours, means each texel mostly',
+    '//learns from the frames whose jitter put a sample close to it -- which is what',
+    '//turns sixteen jittered half resolution frames into a full resolution image',
+    '//instead of a blurred half resolution one.',
+    '//2.29 is the textbook value; 3.0 leans a little further towards the nearest sample,',
+    '//which keeps more of the cauliflower detail that the nine tap reconstruction',
+    '//otherwise softens.',
+    'const float CLOUD_TAA_SAMPLE_SHARPNESS = 3.0;',
+
+    'vec2 cloudDirectionToUV(vec3 direction){',
+      'return 0.5 + 0.5 * direction.xz / ((1.0 + direction.y) * CLOUD_MAP_K);',
+    '}',
+
+    'vec3 cloudUVToDirection(vec2 uv){',
+      'vec2 p = (2.0 * uv - 1.0) * CLOUD_MAP_K;',
+      'float pSquared = dot(p, p);',
+      'return vec3(2.0 * p.x, 1.0 - pSquared, 2.0 * p.y) / (1.0 + pSquared);',
+    '}',
+
+    'vec3 RGBToYCoCg(vec3 c){',
+      'return vec3(',
+        '0.25 * c.r + 0.5 * c.g + 0.25 * c.b,',
+        '0.5 * c.r - 0.5 * c.b,',
+        '-0.25 * c.r + 0.5 * c.g - 0.25 * c.b',
+      ');',
+    '}',
+
+    'vec3 YCoCgToRGB(vec3 c){',
+      'return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);',
+    '}',
+
+    '//Clip towards the centre of the box rather than clamping each axis, so a history',
+    '//colour outside the box moves along the line to the local mean and keeps its hue',
+    '//(Playdead, INSIDE, GDC 2016).',
+    'vec4 clipToAABB(vec4 history, vec4 boxMin, vec4 boxMax){',
+      'vec4 center = 0.5 * (boxMax + boxMin);',
+      'vec4 extents = 0.5 * (boxMax - boxMin) + 1e-5;',
+      'vec4 offset = history - center;',
+      'vec4 unitOffset = abs(offset / extents);',
+      'float maxUnit = max(max(unitOffset.x, unitOffset.y), max(unitOffset.z, unitOffset.w));',
+      'return maxUnit > 1.0 ? center + offset / maxUnit : history;',
+    '}',
+
+    '//Catmull-Rom history fetch in nine bilinear taps (Jimenez, Filmic SMAA). The',
+    '//history is resampled at a fractional offset every frame while the wind carries',
+    '//it along, and a plain bilinear fetch softens it a little on every one of those',
+    '//resamples -- over a dozen frames that compounds into visible blur.',
+    'vec4 sampleHistoryCatmullRom(sampler2D historyMap, vec2 uv, vec2 size){',
+      'vec2 samplePosition = uv * size;',
+      'vec2 texPos1 = floor(samplePosition - 0.5) + 0.5;',
+      'vec2 f = samplePosition - texPos1;',
+      'vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));',
+      'vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);',
+      'vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));',
+      'vec2 w3 = f * f * (-0.5 + 0.5 * f);',
+      'vec2 w12 = w1 + w2;',
+      'vec2 offset12 = w2 / w12;',
+      'vec2 texPos0 = (texPos1 - 1.0) / size;',
+      'vec2 texPos3 = (texPos1 + 2.0) / size;',
+      'vec2 texPos12 = (texPos1 + offset12) / size;',
+
+      'vec4 result = vec4(0.0);',
+      'result += texture(historyMap, vec2(texPos0.x, texPos0.y)) * w0.x * w0.y;',
+      'result += texture(historyMap, vec2(texPos12.x, texPos0.y)) * w12.x * w0.y;',
+      'result += texture(historyMap, vec2(texPos3.x, texPos0.y)) * w3.x * w0.y;',
+      'result += texture(historyMap, vec2(texPos0.x, texPos12.y)) * w0.x * w12.y;',
+      'result += texture(historyMap, vec2(texPos12.x, texPos12.y)) * w12.x * w12.y;',
+      'result += texture(historyMap, vec2(texPos3.x, texPos12.y)) * w3.x * w12.y;',
+      'result += texture(historyMap, vec2(texPos0.x, texPos3.y)) * w0.x * w3.y;',
+      'result += texture(historyMap, vec2(texPos12.x, texPos3.y)) * w12.x * w3.y;',
+      'result += texture(historyMap, vec2(texPos3.x, texPos3.y)) * w3.x * w3.y;',
+
+      '//Catmull-Rom has negative lobes; keep them from pushing radiance or opacity below zero.',
+      'return max(result, vec4(0.0));',
+    '}',
+
+    'void main(){',
+      'vec2 p = (2.0 * vUv - 1.0);',
+      'if(dot(p, p) > 1.0){',
+        'gl_FragColor = vec4(0.0);',
+        'return;',
+      '}',
+
+      '//The march texel k holds the value at (k + 0.5 + jitter) / size. Centre on the',
+      '//one whose sample landed nearest this texel.',
+      'vec2 marchPosition = vUv * cloudMarchSize - 0.5 - cloudJitter;',
+      'vec2 nearestSample = floor(marchPosition + 0.5);',
+      'ivec2 maxTexel = ivec2(cloudMarchSize) - 1;',
+      'ivec2 centerTexel = clamp(ivec2(nearestSample), ivec2(0), maxTexel);',
+      'vec2 marchToOutputTexels = cloudResolveSize / cloudMarchSize;',
+
+      '//One pass over the 3x3 march samples around us does two jobs:',
+      "//  - Reconstruct this frame's value here, weighting each sample by how close it",
+      '//    landed. Using all nine rather than only the nearest keeps the per frame',
+      '//    noise down -- a single sample at a cloud edge is either cloud or sky, and',
+      '//    feeding that straight in is what made edges flicker. The weights are sharp',
+      '//    enough that a sample right on top of us still dominates, which is what',
+      '//    builds full resolution detail over the jitter sequence.',
+      '//  - Neighbourhood statistics for clipping the history, in YCoCg so the box hugs',
+      '//    luminance and chroma separately.',
+      '//Under the checkerboard only four or five of the nine were marched this frame, and',
+      '//they sit in a target half as wide; the rest are skipped. A texel whose nearest',
+      '//sample was skipped simply gets little weight this frame, and takes the next.',
+      'vec4 current = vec4(0.0);',
+      'float totalSampleWeight = 0.0;',
+      '//A softer reconstruction, for where there is no history to build on: the sharp',
+      '//weights reduce to the nearest sample, which is blocky, and under the checkerboard',
+      '//leaves a diamond pattern.',
+      'vec4 softCurrent = vec4(0.0);',
+      'float totalSoftWeight = 0.0;',
+      'vec4 moment1 = vec4(0.0);',
+      'vec4 moment2 = vec4(0.0);',
+      'float sampleCount = 0.0;',
+      '//The depth to reproject by comes from the sample nearest this texel.',
+      'float nearestWeight = -1.0;',
+      'ivec2 nearestTexel = ivec2(0);',
+      'for(int y = -1; y <= 1; ++y){',
+        'for(int x = -1; x <= 1; ++x){',
+          'ivec2 texel = clamp(centerTexel + ivec2(x, y), ivec2(0), maxTexel);',
+          'ivec2 storedTexel = texel;',
+          'if(cloudCheckerboardParity >= 0){',
+            'if(((texel.x + texel.y + cloudCheckerboardParity) & 1) != 0){',
+              'continue;',
+            '}',
+            'storedTexel.x = texel.x >> 1;',
+          '}',
+          'vec4 s = texelFetch(cloudMarchMap, storedTexel, 0);',
+          'vec2 offset = (marchPosition - vec2(texel)) * marchToOutputTexels;',
+          'float distanceSquared = dot(offset, offset);',
+          'float w = exp(-CLOUD_TAA_SAMPLE_SHARPNESS * distanceSquared);',
+          'current += s * w;',
+          'totalSampleWeight += w;',
+          'float softWeight = exp(-0.5 * distanceSquared);',
+          'softCurrent += s * softWeight;',
+          'totalSoftWeight += softWeight;',
+          'if(w > nearestWeight){',
+            'nearestWeight = w;',
+            'nearestTexel = storedTexel;',
+          '}',
+
+          's = vec4(RGBToYCoCg(s.rgb), s.a);',
+          'moment1 += s;',
+          'moment2 += s * s;',
+          'sampleCount += 1.0;',
+        '}',
+      '}',
+      'current /= max(totalSampleWeight, 1e-4);',
+      'softCurrent /= max(totalSoftWeight, 1e-4);',
+      '//How much evidence this frame has for this texel, ~1 when a sample sits on top',
+      '//of it, less between samples.',
+      'float sampleWeight = clamp(totalSampleWeight, 0.0, 1.0);',
+      'vec4 mean = moment1 / sampleCount;',
+      'vec4 sigma = sqrt(max(moment2 / sampleCount - mean * mean, 0.0));',
+      'vec4 boxMin = mean - CLOUD_TAA_VARIANCE_GAMMA * sigma;',
+      'vec4 boxMax = mean + CLOUD_TAA_VARIANCE_GAMMA * sigma;',
+
+      "//Reproject. The point that is here now was at (here + shift) relative to last frame's",
+      '//camera, and how far that moves it across the sky goes inversely with its distance --',
+      '//taken here as the distance to the middle of its own deck. One sphere for everything',
+      "//moved the mid deck's history more than twice as far as it had gone, and the clip",
+      "//snapping it back read as a shimmer over the whole sky. But the march's own depth, per",
+      '//texel, is worse inside a cloud: it is the mean of a lump and the core behind it, and',
+      '//jumps between them from one texel to the next, so neighbouring texels of one cloud',
+      '//had their history moved by different amounts. The history tore a little every frame',
+      "//and the clip pulled it back: the middles of moving cumulus bobbed. So the march's depth",
+      '//only says which deck a texel belongs to, and each deck moves as one.',
+      'vec3 direction = cloudUVToDirection(vUv);',
+      'float r = cloudEarthRadius;',
+      'float mu = max(direction.y, 0.0);',
+      'float h = cloudReprojectionHeight;',
+      'float marchDepth = texelFetch(cloudMarchDepth, nearestTexel, 0).r * 1000.0;',
+      'if(marchDepth > 0.0){',
+        'float hitHeight = sqrt(r * r + marchDepth * marchDepth + 2.0 * r * marchDepth * mu) - r;',
+        'h = hitHeight > cloudMidSplitHeight ? cloudMidReprojectionHeight : h;',
+      '}',
+      'float depth = -r * mu + sqrt(r * r * mu * mu + 2.0 * r * h + h * h);',
+      'depth = min(depth, cloudCutoffDistance);',
+      'vec3 previousDirection = normalize(direction * depth + cloudReprojectionShift);',
+      'vec2 previousUV = cloudDirectionToUV(previousDirection);',
+      'vec2 previousP = 2.0 * previousUV - 1.0;',
+      'bool historyValid = previousDirection.y > -0.07 && dot(previousP, previousP) <= 1.0;',
+
+      'vec4 result;',
+      'if(!historyValid || cloudHistoryBlend >= 1.0){',
+        '//Nothing to accumulate against, so reconstruct from this frame alone, smoothly.',
+        'result = softCurrent;',
+      '}',
+      'else{',
+        '//Longer history towards the horizon. There a sub texel of jitter swings the ray',
+        '//from one cloud to another kilometres behind it, so each frame differs a lot and',
+        '//the far clouds shimmered; but distant clouds barely move across the sky, with',
+        '//the wind or with the camera, so a longer history there costs no ghosting.',
+        'float blend = cloudHistoryBlend * sampleWeight * mix(0.33, 1.0, smoothstep(0.0, 0.2, direction.y));',
+        'vec4 history = sampleHistoryCatmullRom(cloudHistoryMap, previousUV, cloudResolveSize);',
+        'history = vec4(RGBToYCoCg(history.rgb), history.a);',
+        'history = clipToAABB(history, boxMin, boxMax);',
+        'history = vec4(YCoCgToRGB(history.rgb), history.a);',
+
+        '//A plain lerp, deliberately. The usual luminance weighted blend (Karis) assumes',
+        '//every sample is a colour over the same background; here clear sky is stored',
+        '//as zero, which that weighting treats as the most trustworthy sample of all, so',
+        '//every cloud edge got dragged towards empty -- thin, eroded, flickering clouds.',
+        '//The map is premultiplied, so a straight average is exactly right.',
+        'result = mix(history, current, blend);',
+      '}',
+
+      'gl_FragColor = max(result, vec4(0.0));',
+    '}',
+  ].join('\n')
+};
+
+StarrySky.Materials.Aurora.auroraMarch = {
+  uniforms: function(){
+    return {
+      blueNoiseTexture: {value: null},
+      numberOfAuroraRaymarchingSteps: {value: 32.0},
+      auroraPromptEmission: {value: new THREE.Vector3()},
+      auroraGreenEmission: {value: new THREE.Vector3()},
+      auroraRedEmission: {value: new THREE.Vector3()},
+      auroraEnergy: {value: 0.4},
+      auroraFoldMap: {value: null},
+      auroraBrightnessMap: {value: null},
+      auroraRayMap: {value: null},
+      auroraPoleward: {value: new THREE.Vector2(1.0, 0.0)},
+      auroraCotDip: {value: 0.23},
+      auroraOvalOffset: {value: 0.0},
+      auroraOvalRadius: {value: 2500.0},
+      auroraOvalWidth: {value: 800.0},
+      auroraColumnScale: {value: 1.0},
+      auroraRedScale: {value: 1.0},
+      auroraPatchMap: {value: null},
+      auroraPatchScale: {value: 0.0},
+      auroraSunDirection: {value: new THREE.Vector3(0.0, -1.0, 0.0)},
+      auroraHistoryMap: {value: null},
+      auroraHistoryBlend: {value: 1.0},
+      auroraJitter: {value: new THREE.Vector2()},
+      auroraMapTexelSize: {value: new THREE.Vector2()},
+      auroraFrame: {value: 0.0}
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: function(atmosphereFunctions){
+    let originalGLSL = [
+    '//The aurora is marched into a view independent map of the upper hemisphere, the',
+    '//same stereographic map the clouds use (see cloud-march.glsl), rather than once',
+    '//per pixel in every sky pass. The sky dome, the moon pass and the metering pass',
+    '//then read one texel each. The aurora only emits -- nothing lights it and nothing',
+    '//in it casts a shadow -- and it hangs 100km and more overhead, so the camera',
+    '//walking about underneath it moves nothing. The only thing that changes the map',
+    '//is time, which is slow, so every frame blends into the last one: the blue noise',
+    '//step jitter and the sub texel jitter average away over a few dozen frames.',
+    '//',
+    '//The aurora itself is a set of curtains: thin sheets hanging along the magnetic',
+    '//field, their shape along the arc baked each frame by aurora-curtain.glsl. This',
+    '//pass marches the shell they hang in, from where each ray enters the bottom of it',
+    '//to where it leaves the top, on a round Earth, so low on the horizon the curtains',
+    '//crowd together and foreshorten as they really do.',
+    '//',
+    '//AURORA_MAP_K must match CLOUD_MAP_K in cloud-march.glsl, and AURORA_MAP_K in',
+    '//atmosphere-pass.glsl and AuroraRenderer.js. AURORA_CURTAIN_U_RANGE must match',
+    '//aurora-curtain.glsl.',
+
+    'varying vec2 vUv;',
+
+    'uniform sampler2D blueNoiseTexture;',
+    'uniform float numberOfAuroraRaymarchingSteps;',
+
+    '//What each emitter looks like, in linear sRGB, per kilorayleigh, in units of the',
+    '//luminance of a real dark sky (AuroraRenderer.js derives them from the CIE 1931',
+    '//observer). The map is stored in these same dark-sky units; the sky passes turn',
+    '//them into their own units against their own dark-sky floor.',
+    'uniform vec3 auroraPromptEmission; //N2+ 427.8nm with the visible N2 first positive bands',
+    'uniform vec3 auroraGreenEmission;  //O(1S) 557.7nm',
+    'uniform vec3 auroraRedEmission;    //O(1D) 630.0nm and 636.4nm',
+    '//How hard the incoming electrons are, 0 soft to 1 hard. Harder electrons reach',
+    "//deeper, pushing the curtain's lower edge down and the pink fringe out below the",
+    '//green, and leave less for the high red.',
+    'uniform float auroraEnergy;',
+
+    '//The curtains (aurora-curtain.glsl): one arc per channel, mipmapped.',
+    'uniform sampler2D auroraFoldMap;',
+    'uniform sampler2D auroraBrightnessMap;',
+    'uniform sampler2D auroraRayMap;',
+    '//Where the curtains hang, in the sky frame (x south, y up, z west). Poleward is the',
+    "//horizontal direction towards the magnetic pole of the observer's hemisphere;",
+    '//field lines lean that way as they descend, by the cotangent of the dip angle.',
+    'uniform vec2 auroraPoleward;',
+    'uniform float auroraCotDip;',
+    "uniform float auroraOvalOffset; //km poleward of the observer to the oval's equatorward edge",
+    'uniform float auroraOvalWidth;  //km across the oval, equatorward edge to poleward edge',
+    '//Radius of the oval the arcs lie along, km. The arcs bend poleward towards their',
+    '//east and west ends, which from the ground bends them down towards the poleward',
+    '//horizon.',
+    'uniform float auroraOvalRadius;',
+    '//The storm (AuroraRenderer.js turns <sky-aurora-activity> into all of these):',
+    'uniform float auroraColumnScale; //Brightness, against AURORA_COLUMN_KR',
+    'uniform float auroraRedScale;    //Extra high red, which great storms carry to low latitudes',
+
+    '//Pulsating patches (aurora-patch.glsl), and how bright they are this frame: they',
+    '//come up as a substorm dies down (AuroraRenderer.js). 0 skips them.',
+    'uniform sampler2D auroraPatchMap;',
+    'uniform float auroraPatchScale;',
+
+    '//Towards the sun, for the sunlit tops of the curtains.',
+    'uniform vec3 auroraSunDirection;',
+
+    '//Map and temporal parameters',
+    'uniform sampler2D auroraHistoryMap; //Last frame, the same size as this target',
+    'uniform float auroraHistoryBlend;   //Weight of this frame, 1 throws the history away',
+    'uniform vec2 auroraJitter;          //Sub texel offset this frame, [-0.5, 0.5]',
+    'uniform vec2 auroraMapTexelSize;    //1 / map size',
+    'uniform float auroraFrame;          //Frame counter, walks the blue noise in time',
+
+    'const float AURORA_MAP_K = 1.0723687100246826;',
+    'const float GOLDEN_RATIO_CONJUGATE = 0.61803398875;',
+
+    'const float AURORA_CURTAIN_U_RANGE = 6400.0; //km of arc the curtain maps span',
+    'const float AURORA_CURTAIN_TEXELS = 4096.0;',
+
+    '//Where each of the four arcs sits, as a fraction of the way across the oval from',
+    '//its equatorward edge.',
+    'const vec4 AURORA_ARC_FRACTION = vec4(0.1, 0.35, 0.6, 0.85);',
+
+    '//The sheet: a Gaussian this many km across (real curtains are about 1km; 3 keeps',
+    '//them from vanishing between map texels), with a faint wide glow around it.',
+    'const float AURORA_SHEET_WIDTH = 3.0;',
+    'const float AURORA_HALO_WIDTH = 30.0;',
+    'const float AURORA_HALO_AMOUNT = 0.08;',
+    '//The red is mostly glow, not sheet: O(1D) lives nearly two minutes before it',
+    '//emits, and drifts and blurs out of the curtain in that time.',
+    'const float AURORA_RED_SHEET_AMOUNT = 0.3;',
+    'const float AURORA_RED_HALO_AMOUNT = 0.1;',
+
+    '//Emission. A curtain of brightness 1 carries this many kR of 427.8nm up its',
+    '//length (the column along the field), times auroraColumnScale. Green and red are',
+    '//set against it.',
+    'const float AURORA_COLUMN_KR = 10.0;',
+
+    '//The ionization profile along a field line: a Gaussian below the peak, which is',
+    '//the sharp lower border, and an exponential tail above it. The peak sits lower',
+    '//the harder the electrons (auroraEnergy), from about 5keV to 20keV and more.',
+    'const float AURORA_PEAK_HEIGHT_SOFT = 120.0;',
+    'const float AURORA_PEAK_HEIGHT_HARD = 95.0;',
+    'const float AURORA_LOWER_SCALE = 5.0;',
+    'const float AURORA_UPPER_SCALE = 22.0;',
+
+    '//Green, in kR per kR of 427.8, switched off below the quenching floor: under',
+    '//about 100km collisions take the O(1S) energy before it can emit, while the',
+    '//prompt N2 bands go on glowing. That is the pink lower fringe.',
+    'const float AURORA_GREEN_PER_PROMPT = 3.0;',
+    'const vec2 AURORA_GREEN_QUENCHING = vec2(92.0, 104.0);',
+
+    '//Red, in kR per kR of 427.8, high and wide, and strong for soft electrons.',
+    'const float AURORA_RED_PEAK_HEIGHT = 240.0;',
+    'const float AURORA_RED_LOWER_SCALE = 35.0;',
+    'const float AURORA_RED_UPPER_SCALE = 90.0;',
+    'const float AURORA_RED_PER_PROMPT_SOFT = 1.2;',
+    'const float AURORA_RED_PER_PROMPT_HARD = 0.15;',
+
+    '//The altitude the field line offset is measured from: a curtain hangs straight',
+    '//above its footprint here and leans equatorward above it.',
+    'const float AURORA_FOOT_HEIGHT = 100.0;',
+
+    '//Pulsating patches: the map spans this many km each way from the observer in this',
+    '//many texels (both must match aurora-patch.glsl and AuroraRenderer.js). The',
+    '//electrons behind them are hard, so they glow low and thin: a lower edge like the',
+    "//curtains', around this peak, with a short upper tail.",
+    'const float AURORA_PATCH_EXTENT = 1200.0;',
+    'const float AURORA_PATCH_TEXELS = 256.0;',
+    'const float AURORA_PATCH_PEAK_HEIGHT = 105.0;',
+    'const float AURORA_PATCH_UPPER_SCALE = 12.0;',
+
+    "//Sunlit tops. Where a curtain rises out of the Earth's shadow into sunlight, its",
+    '//N2+ ions scatter the sunlight at 391.4nm and 427.8nm, many times over what the',
+    '//electrons alone excite, and the tops of the rays turn blue violet: sunlit aurora,',
+    "//seen in twilight. The shadow's edge is softened across these heights (km) above",
+    '//the ground, where the lower atmosphere absorbs the grazing sunlight. The glow',
+    '//follows the ions far up the field line.',
+    'const vec2 AURORA_SUNLIT_SCREEN = vec2(60.0, 140.0);',
+    'const float AURORA_SUNLIT_PER_PROMPT = 20.0;',
+    'const float AURORA_SUNLIT_HEIGHT_ABOVE_PEAK = 100.0;',
+    'const float AURORA_SUNLIT_LOWER_SCALE = 40.0;',
+    'const float AURORA_SUNLIT_UPPER_SCALE = 200.0;',
+    '//Linear sRGB per kR of 427.8nm, in dark-sky units, with 3 kR of 391.4nm alongside',
+    '//it: the same CIE 1931 working as the other lines (AuroraRenderer.js).',
+    'const vec3 AURORA_SUNLIT_EMISSION = vec3(0.02137, 0.0, 0.14540);',
+
+    '//Marching steps per <sky-aurora-raymarch-steps>. The steps are cheap now -- three',
+    '//texture reads -- and a grazing ray crosses 2000km of shell.',
+    'const float AURORA_STEP_MULTIPLIER = 2.0;',
+
+    '$atmosphericFunctions',
+
+    '//Distance along a ray from radius r0 to where it leaves a sphere of the given',
+    '//radius, from inside it. radius^2 - r0^2 is factored so single precision does not',
+    '//take the difference of two numbers near 4e7.',
+    'float raySphereExit(float r0, float cosZenith, float radius){',
+      'float b = r0 * cosZenith;',
+      'return -b + sqrt(max(b * b + (radius - r0) * (radius + r0), 0.0));',
+    '}',
+
+    '//Where a point in the shell hangs from: (u, v, h). v is km poleward and u km',
+    '//along the arc (magnetic east) of the observer, measured on the ground, after',
+    '//following the field line from the point down to AURORA_FOOT_HEIGHT; h is the',
+    "//point's altitude in km.",
+    'vec3 auroraFootprint(vec3 position, vec2 magneticEast){',
+      'float r = length(position);',
+      'float h = r - RADIUS_OF_EARTH;',
+      'vec2 ground = position.xz * (RADIUS_OF_EARTH / r);',
+      'ground += (h - AURORA_FOOT_HEIGHT) * auroraCotDip * auroraPoleward;',
+      'return vec3(dot(ground, magneticEast), dot(ground, auroraPoleward), h);',
+    '}',
+
+    '//Emission per km of column along a field line, normalized so it integrates to 1',
+    '//over altitude: a Gaussian of scale lower below the peak, an exponential of scale',
+    '//upper above it. sqrt(pi) / 2 = 0.8862269.',
+    'float columnProfile(float h, float peak, float lower, float upper){',
+      'float x = h - peak;',
+      'float shape = x < 0.0 ? exp(-x * x / (lower * lower)) : exp(-x / upper);',
+      'return shape / (0.8862269 * lower + upper);',
+    '}',
+
+    '//The glow along one ray, in units of the luminance of a real dark sky: the sky',
+    '//passes scale it by their own dark-sky floor when they read the map.',
+    'vec3 auroraRayMarchPass(vec3 rayStartPosition, vec3 rayDirection){',
+      '//From the bottom of the shell to its top. The observer is inside both.',
+      'float r0 = rayStartPosition.y;',
+      'float tStart = raySphereExit(r0, rayDirection.y, RADIUS_OF_AURORA_BOTTOM);',
+      'float tEnd = raySphereExit(r0, rayDirection.y, RADIUS_OF_AURORA_TOP);',
+      'float span = tEnd - tStart;',
+      'float numberOfSteps = numberOfAuroraRaymarchingSteps * AURORA_STEP_MULTIPLIER;',
+
+      '//Magnetic east, a right angle clockwise from poleward seen from above. In (x, z)',
+      '//with x south and z west, north (-1, 0) turns to east (0, -1).',
+      'vec2 magneticEast = vec2(-auroraPoleward.y, auroraPoleward.x);',
+
+      '//How far the footprint moves per km of ray, along the arc and across it. A',
+      "//step's jump along the arc picks the mip of the curtain maps, so a long step",
+      '//averages the rays it jumps over; its jump across widens the sheet (keeping its',
+      '//integral), so a long step cannot land between curtains and miss them. Both are',
+      '//near constant along a ray, so the ends stand for the whole of it.',
+      'vec3 footStart = auroraFootprint(rayStartPosition + tStart * rayDirection, magneticEast);',
+      'vec3 footEnd = auroraFootprint(rayStartPosition + tEnd * rayDirection, magneticEast);',
+      'vec2 footPerKm = abs(footEnd.xy - footStart.xy) / max(span, 1e-3);',
+
+      '//Where this frame puts the curtain bottoms and how much red it leaves.',
+      'float peakHeight = mix(AURORA_PEAK_HEIGHT_SOFT, AURORA_PEAK_HEIGHT_HARD, auroraEnergy);',
+      'float redPerPrompt = mix(AURORA_RED_PER_PROMPT_SOFT, AURORA_RED_PER_PROMPT_HARD, auroraEnergy) * auroraRedScale;',
+      'vec4 arcBase = auroraOvalOffset + AURORA_ARC_FRACTION * auroraOvalWidth;',
+      'float oneOverOvalDiameter = 0.5 / auroraOvalRadius;',
+
+      '//Stratified: one blue noise offset per texel, the same fraction into every',
+      '//step, walked by the golden ratio each frame so the history averages them.',
+      'float jitter = fract(texture(blueNoiseTexture, gl_FragCoord.xy * 0.0078125).r + auroraFrame * GOLDEN_RATIO_CONJUGATE);',
+
+      '//Steps crowd towards the bottom of the shell, t going as the square of the step',
+      '//index, where the sharp lower border is: about 4km steps there overhead, where an',
+      '//even spacing gave 9, against a 5km edge.',
+      'vec3 linearAuroraGlow = vec3(0.0);',
+      'vec3 patchGlow = vec3(0.0);',
+      'float footJump = length(footPerKm);',
+      'float patchTexelsPerKm = AURORA_PATCH_TEXELS / (2.0 * AURORA_PATCH_EXTENT);',
+      'for(float i = 0.0; i < numberOfSteps; i++){',
+        'float stepFraction = (i + jitter) / numberOfSteps;',
+        'float dt = 2.0 * stepFraction * span / numberOfSteps;',
+        'vec3 position = rayStartPosition + (tStart + span * stepFraction * stepFraction) * rayDirection;',
+        'vec3 foot = auroraFootprint(position, magneticEast);',
+
+        '//Pulsating patches, which lie between the curtains as much as under them.',
+        'if(auroraPatchScale > 0.0){',
+          'vec2 patchUV = foot.xy / (2.0 * AURORA_PATCH_EXTENT) + 0.5;',
+          'if(all(greaterThan(patchUV, vec2(0.0))) && all(lessThan(patchUV, vec2(1.0)))){',
+            'float patchDensity = textureLod(auroraPatchMap, patchUV, log2(max(footJump * dt * patchTexelsPerKm, 1.0))).r;',
+            'if(patchDensity > 1e-4){',
+              'float patchPrompt = columnProfile(foot.z, AURORA_PATCH_PEAK_HEIGHT, AURORA_LOWER_SCALE, AURORA_PATCH_UPPER_SCALE);',
+              'float patchGreen = AURORA_GREEN_PER_PROMPT * patchPrompt * smoothstep(AURORA_GREEN_QUENCHING.x, AURORA_GREEN_QUENCHING.y, foot.z);',
+              'patchGlow += (dt * patchDensity) * (patchPrompt * auroraPromptEmission + patchGreen * auroraGreenEmission);',
+            '}',
+          '}',
+        '}',
+
+        'float x = foot.x / AURORA_CURTAIN_U_RANGE + 0.5;',
+        'if(x <= 0.0 || x >= 1.0){',
+          'continue;',
+        '}',
+
+        'float lod = log2(max(footPerKm.x * dt * AURORA_CURTAIN_TEXELS / AURORA_CURTAIN_U_RANGE, 1.0));',
+        'vec4 fold = textureLod(auroraFoldMap, vec2(x, 0.5), lod);',
+        'vec4 brightness = textureLod(auroraBrightnessMap, vec2(x, 0.5), lod);',
+        'vec4 rays = textureLod(auroraRayMap, vec2(x, 0.5), lod);',
+
+        '//Km across from each of the four sheets, and the sheets widened by the jump.',
+        'float halfStepAcross = 0.5 * footPerKm.y * dt;',
+        'float sheetWidthSquared = AURORA_SHEET_WIDTH * AURORA_SHEET_WIDTH + halfStepAcross * halfStepAcross;',
+        'float haloWidthSquared = AURORA_HALO_WIDTH * AURORA_HALO_WIDTH + halfStepAcross * halfStepAcross;',
+        'vec4 across = foot.y - (arcBase + foot.x * foot.x * oneOverOvalDiameter + fold);',
+        'vec4 acrossSquared = across * across;',
+        'float sheet = dot(brightness * rays, exp(-acrossSquared / sheetWidthSquared)) * AURORA_SHEET_WIDTH * inversesqrt(sheetWidthSquared);',
+        'float halo = dot(brightness, exp(-acrossSquared / haloWidthSquared)) * AURORA_HALO_WIDTH * inversesqrt(haloWidthSquared);',
+        'if(sheet + halo < 1e-4){',
+          'continue;',
+        '}',
+
+        '//kR of 427.8 per km of column at this height, and what rides on it.',
+        'float prompt = columnProfile(foot.z, peakHeight, AURORA_LOWER_SCALE, AURORA_UPPER_SCALE);',
+        'float green = AURORA_GREEN_PER_PROMPT * prompt * smoothstep(AURORA_GREEN_QUENCHING.x, AURORA_GREEN_QUENCHING.y, foot.z);',
+        'float red = redPerPrompt * columnProfile(foot.z, AURORA_RED_PEAK_HEIGHT, AURORA_RED_LOWER_SCALE, AURORA_RED_UPPER_SCALE);',
+
+        'float curtain = sheet + AURORA_HALO_AMOUNT * halo;',
+        'vec3 curtainEmission = curtain * (prompt * auroraPromptEmission + green * auroraGreenEmission);',
+        'vec3 redEmission = (AURORA_RED_SHEET_AMOUNT * sheet + AURORA_RED_HALO_AMOUNT * halo) * red * auroraRedEmission;',
+
+        "//In sunlight: on the sun's side of the Earth, or far enough off the axis of its",
+        '//shadow to clear it.',
+        'float alongSun = dot(position, auroraSunDirection);',
+        'float fromShadowAxis = length(position - alongSun * auroraSunDirection);',
+        'float sunlit = alongSun > 0.0 ? 1.0 : smoothstep(RADIUS_OF_EARTH + AURORA_SUNLIT_SCREEN.x, RADIUS_OF_EARTH + AURORA_SUNLIT_SCREEN.y, fromShadowAxis);',
+        'float resonant = AURORA_SUNLIT_PER_PROMPT * columnProfile(foot.z, peakHeight + AURORA_SUNLIT_HEIGHT_ABOVE_PEAK, AURORA_SUNLIT_LOWER_SCALE, AURORA_SUNLIT_UPPER_SCALE);',
+        'vec3 sunlitEmission = (curtain * sunlit * resonant) * AURORA_SUNLIT_EMISSION;',
+
+        'linearAuroraGlow += dt * (curtainEmission + redEmission + sunlitEmission);',
+      '}',
+
+      '//In dark-sky luminance units: 1 is the brightness of a real moonless sky.',
+      'return AURORA_COLUMN_KR * (auroraColumnScale * linearAuroraGlow + auroraPatchScale * patchGlow);',
+    '}',
+
+    'void main(){',
+      '//Stereographic projection from the nadir, as in cloud-march.glsl. The map is the',
+      '//same size as its history, so this texel reads its own history texel directly.',
+      'vec2 uv = vUv + auroraJitter * auroraMapTexelSize;',
+      'vec2 p = (2.0 * uv - 1.0) * AURORA_MAP_K;',
+      'float pSquared = dot(p, p);',
+      'vec3 rayDirection = vec3(2.0 * p.x, 1.0 - pSquared, 2.0 * p.y) / (1.0 + pSquared);',
+
+      '//The aurora only ever sits above the horizon; the guard band below stays empty.',
+      'vec3 glow = vec3(0.0);',
+      'if(rayDirection.y > 0.0){',
+        'glow = auroraRayMarchPass(vec3(0.0, RADIUS_OF_EARTH, 0.0), rayDirection);',
+      '}',
+
+      'vec3 history = texelFetch(auroraHistoryMap, ivec2(gl_FragCoord.xy), 0).rgb;',
+      'gl_FragColor = vec4(mix(history, glow, auroraHistoryBlend), 1.0);',
+    '}',
+    ];
+
+    let updatedLines = [];
+    for(let i = 0, numLines = originalGLSL.length; i < numLines; ++i){
+      updatedLines.push(originalGLSL[i].replace(/\$atmosphericFunctions/g, atmosphereFunctions));
+    }
+
+    return updatedLines.join('\n');
+  }
+};
+
+StarrySky.Materials.Aurora.auroraCurtain = {
+  uniforms: function(){
+    return {
+      auroraTime: {value: 0.0},
+      auroraFoldScale: {value: 1.0}
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: [
+    "//The aurora's curtains, baked once per frame into three strips 4096 texels long",
+    '//and one high, one arc of the auroral oval per channel. A curtain is a sheet a',
+    '//few kilometres thick hanging along the magnetic field, running thousands of',
+    '//kilometres east to west, so everything about it is a function of one number:',
+    '//how far along the arc (magnetic east) you are, in kilometres from the observer.',
+    "//  location 0 -- how far the arc has folded poleward there (km). The oval's own",
+    '//                bend is added in the march, where it runs to 2000km and more,',
+    '//                far past what a half float holds to the kilometre.',
+    '//  location 1 -- how bright the arc is there, 0 to 1',
+    '//  location 2 -- the bright vertical rays, 0 to 1',
+    '//aurora-march.glsl reads them back with mipmaps, so a step that jumps many texels',
+    '//along the arc averages them instead of point sampling.',
+    '//',
+    '//AURORA_CURTAIN_U_RANGE must match aurora-march.glsl.',
+
+    'varying vec2 vUv;',
+
+    "//The aurora's own clock, in seconds: the wall clock run faster or slower with the",
+    '//storm (AuroraRenderer.js). It is integrated, not scaled, so a storm that',
+    '//strengthens moves the curtains faster from where they are instead of jumping.',
+    'uniform float auroraTime;',
+    '//How far the arcs fold, against AURORA_FOLD_AMPLITUDE: more in a strong storm.',
+    'uniform float auroraFoldScale;',
+
+    'layout(location = 1) out highp vec4 auroraArcBrightness;',
+    'layout(location = 2) out highp vec4 auroraArcRays;',
+
+    'const float AURORA_CURTAIN_U_RANGE = 6400.0;',
+
+    '//Folds, km of poleward displacement at three scales: the great loops, the folds,',
+    '//and the small curls. The time rates are per second of wall clock.',
+    'const vec3 AURORA_FOLD_AMPLITUDE = vec3(70.0, 25.0, 6.0);',
+    'const vec3 AURORA_FOLD_WAVELENGTH = vec3(500.0, 150.0, 40.0);',
+    'const vec3 AURORA_FOLD_RATE = vec3(0.004, 0.012, 0.03);',
+
+    '//Rays, km across, and how fast they walk along the arc in noise cycles a second.',
+    'const vec2 AURORA_RAY_WIDTH = vec2(6.0, 20.0);',
+    'const float AURORA_RAY_DRIFT = 0.3;',
+    '//How dark the gaps between rays get, 0 (no rays) to 1 (black gaps).',
+    'const float AURORA_RAY_CONTRAST = 0.65;',
+
+    '//Each arc is brighter in some stretches than others, over this many km.',
+    'const float AURORA_BRIGHTNESS_WAVELENGTH = 900.0;',
+    'const float AURORA_BRIGHTNESS_RATE = 0.003;',
+    '//Peak brightness of each of the four arcs.',
+    'const vec4 AURORA_ARC_WEIGHT = vec4(0.6, 1.0, 0.8, 0.4);',
+
+    '//Hash without sine (Dave Hoskins, https://www.shadertoy.com/view/4djSRW, MIT',
+    '//License). The usual fract(sin(x) * 43758) falls apart once x reaches the',
+    '//thousands, and the time terms here get there within the hour.',
+    'vec2 hash(vec2 p){',
+      'vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));',
+      'p3 += dot(p3, p3.yzx + 33.33);',
+      'return 2.0 * fract((p3.xx + p3.yz) * p3.zy) - 1.0;',
+    '}',
+
+    '//Simplex noise from https://www.shadertoy.com/view/Msf3WH (MIT License)',
+
+    'float simplexNoise(vec2 p){',
+      'const float K1 = 0.366025404; // (sqrt(3)-1)/2;',
+      'const float K2 = 0.211324865; // (3-sqrt(3))/6;',
+
+      'vec2  i = floor(p + (p.x + p.y) * K1);',
+      'vec2  a = p - i + (i.x + i.y) * K2;',
+      'float m = step(a.y, a.x);',
+      'vec2  o = vec2(m, 1.0 - m);',
+      'vec2  b = a - o + K2;',
+      'vec2  c = a - 1.0 + 2.0 * K2;',
+      'vec3  h = max(0.5 - vec3(dot(a, a), dot(b, b), dot(c, c) ), 0.0);',
+      'vec3  n = h * h * h * h * vec3(dot(a, hash(i + 0.0)), dot(b, hash(i + o)), dot(c, hash(i + 1.0)));',
+
+      'return dot(n, vec3(70.0));',
+    '}',
+
+    'void main(){',
+      'float u = (vUv.x - 0.5) * AURORA_CURTAIN_U_RANGE;',
+      'float t = auroraTime;',
+
+      'vec4 fold;',
+      'vec4 brightness;',
+      'vec4 rays;',
+      'for(int k = 0; k < 4; ++k){',
+        'float seed = float(k);',
+
+        '//Where the arc sits: three octaves of folding.',
+        'vec3 amplitude = AURORA_FOLD_AMPLITUDE * auroraFoldScale;',
+        'float f = amplitude.x * simplexNoise(vec2(u / AURORA_FOLD_WAVELENGTH.x, t * AURORA_FOLD_RATE.x + seed * 11.3));',
+        'f += amplitude.y * simplexNoise(vec2(u / AURORA_FOLD_WAVELENGTH.y + seed * 5.7, t * AURORA_FOLD_RATE.y + seed * 3.1));',
+        'f += amplitude.z * simplexNoise(vec2(u / AURORA_FOLD_WAVELENGTH.z, t * AURORA_FOLD_RATE.z + seed * 1.7));',
+        'fold[k] = f;',
+
+        '//Stretches of the arc brighten and fade.',
+        'float b = simplexNoise(vec2(u / AURORA_BRIGHTNESS_WAVELENGTH + seed * 2.3, t * AURORA_BRIGHTNESS_RATE + seed * 4.1));',
+        'brightness[k] = AURORA_ARC_WEIGHT[k] * smoothstep(-0.35, 0.5, b);',
+
+        '//Rays: two widths, walking along the arc, squared so they read as bright',
+        '//streaks over darker gaps rather than a soft ripple.',
+        'float r1 = simplexNoise(vec2(u / AURORA_RAY_WIDTH.x - t * AURORA_RAY_DRIFT, seed * 9.1 + t * 0.05));',
+        'float r2 = simplexNoise(vec2(u / AURORA_RAY_WIDTH.y + t * 0.3 * AURORA_RAY_DRIFT, seed * 6.7 + t * 0.02));',
+        'float r = clamp(0.5 + 0.5 * (0.6 * r1 + 0.4 * r2), 0.0, 1.0);',
+        'rays[k] = (1.0 - AURORA_RAY_CONTRAST) + AURORA_RAY_CONTRAST * r * r;',
+      '}',
+
+      'gl_FragColor = fold;',
+      'auroraArcBrightness = brightness;',
+      'auroraArcRays = rays;',
+    '}',
+  ].join('\n')
+};
+
+StarrySky.Materials.Aurora.auroraPatch = {
+  uniforms: function(){
+    return {
+      auroraPatchTime: {value: 0.0}
+    };
+  },
+  vertexShader: [
+    'varying vec2 vUv;',
+
+    '//A full target quad. The cloud passes draw with a bare THREE.Camera whose matrices',
+    "//are identity, so the plane's vertices are already in clip space.",
+    'void main(){',
+      'vUv = uv;',
+      'gl_Position = vec4(position, 1.0);',
+    '}',
+  ].join('\n'),
+  fragmentShader: [
+    '//Pulsating aurora: the diffuse patches, tens of kilometres across, that blink on',
+    '//and off every few seconds, most of all as a substorm dies down. Baked once per',
+    '//frame into a map of the ground around the observer, where each patch hangs along',
+    "//the field above; aurora-march.glsl reads it at every step's footprint.",
+    '//',
+    '//Every patch cell carries its own period, phase and duty, so the patches blink out',
+    '//of step with one another the way real ones do. They drift slowly eastward with the',
+    '//plasma they sit in. Real patches are ragged and mottled, a lot like thin cloud,',
+    '//with a flat glow inside and a soft but definite edge, so each one here is a disc',
+    '//whose outline is pushed about by two octaves of noise, cut off by a smoothstep',
+    '//rather than a Gaussian (which read as a round fuzzy lamp), and mottled inside.',
+    '//',
+    '//AURORA_PATCH_EXTENT must match aurora-march.glsl.',
+
+    'varying vec2 vUv;',
+
+    'uniform float auroraPatchTime; //Seconds of wall clock; pulsation does not speed up with the storm',
+
+    'const float AURORA_PATCH_EXTENT = 1200.0; //km from the observer to the edge of the map',
+    'const float AURORA_PATCH_CELL = 80.0;     //km, about one patch per cell',
+    'const float AURORA_PATCH_DRIFT = 0.5;     //km per second, eastward',
+    '//Patches mostly lie equatorward of the arcs: they fade out this far poleward (km).',
+    'const vec2 AURORA_PATCH_POLEWARD_FADE = vec2(250.0, 600.0);',
+    '//Periods run from here to here (seconds), and each patch is on for this fraction of',
+    '//its period, easing on over the first fraction of it and off over the last. Real',
+    '//patches can switch in a fraction of a second, but at that speed they read as a',
+    '//glitch rather than a slow breath of light.',
+    'const vec2 AURORA_PATCH_PERIOD = vec2(5.0, 20.0);',
+    'const float AURORA_PATCH_DUTY = 0.5;',
+    'const float AURORA_PATCH_EASE_ON = 0.15;',
+    'const float AURORA_PATCH_EASE_OFF = 0.2;',
+    '//The fraction of cells that hold a patch at all.',
+    'const float AURORA_PATCH_OCCUPANCY = 0.6;',
+
+    "//How far the noise pushes a patch's outline about, as a fraction of its radius,",
+    '//and how deep the mottling inside it runs.',
+    'const float AURORA_PATCH_RAGGEDNESS = 0.55;',
+    'const float AURORA_PATCH_MOTTLING = 0.45;',
+
+    '//Hash without sine (Dave Hoskins, https://www.shadertoy.com/view/4djSRW, MIT',
+    '//License), four values per cell.',
+    'vec4 hash42(vec2 p){',
+      'vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));',
+      'p4 += dot(p4, p4.wzxy + 33.33);',
+      'return fract((p4.xxyz + p4.yzzw) * p4.zywx);',
+    '}',
+
+    '//Value noise, 0 to 1, and two octaves of it.',
+    'float valueNoise(vec2 p){',
+      'vec2 i = floor(p);',
+      'vec2 f = fract(p);',
+      'f = f * f * (3.0 - 2.0 * f);',
+      'float a = hash42(i).x;',
+      'float b = hash42(i + vec2(1.0, 0.0)).x;',
+      'float c = hash42(i + vec2(0.0, 1.0)).x;',
+      'float d = hash42(i + vec2(1.0, 1.0)).x;',
+      'return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);',
+    '}',
+
+    'float twoOctaves(vec2 p){',
+      'return 0.65 * valueNoise(p) + 0.35 * valueNoise(2.3 * p + 7.1);',
+    '}',
+
+    'void main(){',
+      '//u along magnetic east, v poleward, km, as the march measures footprints.',
+      'vec2 foot = (vUv - 0.5) * (2.0 * AURORA_PATCH_EXTENT);',
+      'vec2 cellPosition = (foot - vec2(AURORA_PATCH_DRIFT * auroraPatchTime, 0.0)) / AURORA_PATCH_CELL;',
+      'vec2 cell = floor(cellPosition);',
+
+      'float patchDensity = 0.0;',
+      'for(int j = -1; j <= 1; ++j){',
+        'for(int i = -1; i <= 1; ++i){',
+          'vec2 neighbour = cell + vec2(float(i), float(j));',
+          'vec4 h = hash42(neighbour);',
+          'vec4 g = hash42(neighbour + 71.3);',
+          'if(g.w > AURORA_PATCH_OCCUPANCY){',
+            'continue;',
+          '}',
+
+          '//A ragged, slightly squashed patch somewhere in its cell: the outline is',
+          '//pushed about by noise tied to the patch, so it keeps its shape as it drifts',
+          '//and blinks.',
+          'vec2 centre = neighbour + 0.2 + 0.6 * h.xy;',
+          'float radius = 0.3 + 0.3 * h.z;',
+          'vec2 local = cellPosition - neighbour;',
+          'vec2 warp = vec2(twoOctaves(3.0 * local + 17.0 * g.xy), twoOctaves(3.0 * local + 23.0 * h.zw + 5.2)) - 0.5;',
+          'vec2 offset = cellPosition - centre + (2.0 * AURORA_PATCH_RAGGEDNESS * radius) * warp;',
+          'offset.y *= 1.0 + g.z;',
+          'float shape = 1.0 - smoothstep(0.5 * radius, radius, length(offset));',
+          'shape *= (1.0 - AURORA_PATCH_MOTTLING) + AURORA_PATCH_MOTTLING * twoOctaves(6.0 * local + 31.0 * g.zw);',
+
+          '//On for AURORA_PATCH_DUTY of its period, easing on and a little more slowly off.',
+          'float period = mix(AURORA_PATCH_PERIOD.x, AURORA_PATCH_PERIOD.y, h.w);',
+          'float cycle = fract(auroraPatchTime / period + g.x);',
+          'float pulse = smoothstep(0.0, AURORA_PATCH_EASE_ON, cycle) * (1.0 - smoothstep(AURORA_PATCH_DUTY - AURORA_PATCH_EASE_OFF, AURORA_PATCH_DUTY, cycle));',
+
+          'patchDensity = max(patchDensity, shape * pulse * (0.5 + 0.5 * g.y));',
+        '}',
+      '}',
+
+      'patchDensity *= 1.0 - smoothstep(AURORA_PATCH_POLEWARD_FADE.x, AURORA_PATCH_POLEWARD_FADE.y, foot.y);',
+      'gl_FragColor = vec4(patchDensity, 0.0, 0.0, 1.0);',
     '}',
   ].join('\n')
 };
@@ -4888,8 +8098,76 @@ StarrySky.Materials.Fog.fogParsMaterial = {
           '	return vec4( mix( pow( value.rgb, vec3( 0.41666 ) ) * 1.055 - vec3( 0.055 ), value.rgb * 12.92, vec3( lessThanEqual( value.rgb, vec3( 0.0031308 ) ) ) ), value.a );',
           '}',
 
+          '//Tonemapper. FOG_SKY_TONEMAPPER must match SKY_TONEMAPPER in atmosphere-pass.glsl',
+          '//and moon-and-sun-output.glsl, so the ground seen through the fog is tonemapped',
+          '//the same way as the sky above it (0 AES, 1 PBR Neutral, 2 AgX). This chunk goes',
+          '//into every THREE material, hence the fog prefix: THREE has its own AgXToneMapping.',
+          'const int FOG_SKY_TONEMAPPER = 1;',
+
           'vec3 MyAESFilmicToneMapping(vec3 color) {',
             'return clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);',
+          '}',
+
+          '//https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral',
+          'vec3 fogPBRNeutralToneMapping(vec3 color) {',
+            'const float startCompression = 0.8 - 0.04;',
+            'const float desaturation = 0.15;',
+            'float x = min(color.r, min(color.g, color.b));',
+            'float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;',
+            'color -= offset;',
+            'float peak = max(color.r, max(color.g, color.b));',
+            'if(peak < startCompression){',
+              'return color;',
+            '}',
+            'const float d = 1.0 - startCompression;',
+            'float newPeak = 1.0 - d * d / (peak + d - startCompression);',
+            'color *= newPeak / peak;',
+            'float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);',
+            'return mix(color, vec3(newPeak), g);',
+          '}',
+
+          '//https://iolite-engine.com/blog_posts/minimal_agx_implementation -- returns linear.',
+          'vec3 fogAgXToneMapping(vec3 color) {',
+            'const mat3 agxInset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,',
+              '0.0784335999999992, 0.878468636469772, 0.0784336,',
+              '0.0792237451477643, 0.0791661274605434, 0.879142973793104);',
+            'const mat3 agxOutset = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,',
+              '-0.0980208811401368, 1.15190312990417, -0.0980434501171241,',
+              '-0.0990297440797205, -0.0989611768448433, 1.15107367264116);',
+            'const float minEv = -12.47393;',
+            'const float maxEv = 4.026069;',
+            'vec3 v = agxInset * max(color, vec3(0.0));',
+            'v = (clamp(log2(max(v, vec3(1e-10))), minEv, maxEv) - minEv) / (maxEv - minEv);',
+            'vec3 v2 = v * v;',
+            'vec3 v4 = v2 * v2;',
+            'v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;',
+            'v = agxOutset * v;',
+            'return pow(max(v, vec3(0.0)), vec3(2.2));',
+          '}',
+
+          '//PBR Neutral maps mid grey (0.18) to 0.14, where AES gives 0.27. This was 1.7 to',
+          '//match AES at mid grey, but that was set while a black row in the transmittance',
+          '//table halved every cloud; with it fixed, 1.7 pushed sunlit cloud into the',
+          '//shoulder. At 1.0 the scene sits a little darker than AES and lit tops keep detail.',
+          'const float FOG_SKY_NEUTRAL_EXPOSURE = 1.0;',
+          '',
+          '//Neutral has no toe: it only takes the smallest channel down, so a dark saturated',
+          '//colour keeps its dominant channel nearly linear, up to 3x brighter than under',
+          '//AES, whose toe crushed it. At night that lit the whole scene. So in the dark the',
+          '//curve hands back to AES, blending over this range of the brightest channel out.',
+          'const float FOG_SKY_NEUTRAL_TOE_START = 0.05;',
+          'const float FOG_SKY_NEUTRAL_TOE_END = 0.25;',
+
+          'vec3 fogSkyToneMap(vec3 color) {',
+            'if(FOG_SKY_TONEMAPPER == 1){',
+              'vec3 neutral = clamp(fogPBRNeutralToneMapping(FOG_SKY_NEUTRAL_EXPOSURE * color), 0.0, 1.0);',
+              'float toe = smoothstep(FOG_SKY_NEUTRAL_TOE_START, FOG_SKY_NEUTRAL_TOE_END, max(neutral.r, max(neutral.g, neutral.b)));',
+              'return mix(MyAESFilmicToneMapping(color), neutral, toe);',
+            '}',
+            'if(FOG_SKY_TONEMAPPER == 2){',
+              'return clamp(fogAgXToneMapping(color), 0.0, 1.0);',
+            '}',
+            'return MyAESFilmicToneMapping(color);',
           '}',
 
           'float rayleighPhase( float cosTheta ) {',
@@ -5140,7 +8418,7 @@ StarrySky.Materials.Fog.fogMaterial = {
             'vec3 groundColor = fogsRGBToLinear(vec4(gl_FragColor.rgb, 1.0)).rgb;',
             'float distToGround = length(vFogWorldPosition - cameraPosition) * groundFexDistanceMultiplier;',
             'vec3 Fex_ground = clamp(exp( -betaExt * distToGround ), 0.0, 1.0);',
-            'gl_FragColor.rgb = fogLinearTosRGB(vec4(MyAESFilmicToneMapping(fogOutData + groundColor * Fex_ground), 1.0)).rgb;',
+            'gl_FragColor.rgb = fogLinearTosRGB(vec4(fogSkyToneMap(fogOutData + groundColor * Fex_ground), 1.0)).rgb;',
           '}',
           'else if(fogNear < 0.0){',
             '//$$OCEAN_SHADER_SHADER_FRAGMENT_RESERVATION$$',
@@ -5233,6 +8511,284 @@ StarrySky.Materials.Fog.fogMaterial = {
   }
 };
 
+//The sky's lighting of the world beneath it (see starry-world-lighting-pars.glsl).
+//WorldLightingRenderer installs it as THREE.ShaderChunk.starry_world_lighting_pars,
+//so any shader can #include it once the sky is up.
+StarrySky.Materials.WorldLighting.worldLightingPars = {
+  partialFragmentShader: [
+    "//The sky's lighting of the world beneath it, for any shader that draws that world:",
+    "//a-faraway-land's terrain and objects, a-water's ocean, and three's own lit",
+    '//materials (WorldLightingRenderer patches those). One copy, so the shadows on the',
+    '//land, on the sea and on everything standing on them always belong to the clouds',
+    '//in the sky, and always agree with each other.',
+    '//',
+    "//Everything here is in three's world frame, in meters. The sky works in its own",
+    '//frame (x south, y up, z west, observer at the origin); starryWorldToSky carries a',
+    '//world position into it. The uniforms are shared BY REFERENCE from',
+    '//StarrySky.worldLighting.uniforms -- splice them in, never clone them, or they',
+    '//freeze on the frame they were copied.',
+    '//',
+    '//Guarded, so a shader that pulls this in twice (say through lights_pars_begin and',
+    '//directly) still compiles.',
+    '#ifndef STARRY_WORLD_LIGHTING_PARS',
+    '#define STARRY_WORLD_LIGHTING_PARS',
+
+    'precision highp sampler2DArray;',
+
+    'uniform sampler2DArray starryCloudShadowMap;  //Two cascades, see cloud-ground-shadow-map.glsl',
+    'uniform vec4 starryCloudShadowCascades[2];    //xy the observer in the cloud field, meters; z extent meters; w texel meters',
+    'uniform vec2 starryCloudShadowCentre;         //Centre of both windows, sky frame meters from the observer',
+    'uniform float starryCloudShadowPlaneHeight;   //Meters above the observer',
+    "uniform vec2 starryCloudShadowFade;           //Meters above the observer: the clouds' real base, and the top of the decks",
+    'uniform float starryCloudShadowOn;            //0 when there are no clouds to cast anything',
+    'uniform float starryCloudObserverRadius;      //Meters from the planet centre to the observer',
+    'uniform vec3 starrySkyCameraPosition;         //World position of the observer the sky was drawn for',
+    'uniform vec3 starrySunDirection;              //Unit, sky frame',
+    'uniform vec3 starryMoonDirection;             //Unit, sky frame',
+    "uniform vec3 starryLightDirectionWorld;       //Unit, world frame, towards the sky's directional light",
+    "uniform float starryDominantLightIsMoon;      //1 while the sky's directional light is the moon",
+    'uniform sampler2D starryCloudSkyMap;          //The clouds from the observer, see cloud-march.glsl',
+    'uniform float starryCloudSkyOn;               //0 when there is no cloud map',
+    "uniform float starryCloudSkyLightTinted;      //1 while the hemisphere lights carry the clouds' tint",
+
+    "//The light's own blur on a shadow: the half angle of the sun's disk. The moon's is",
+    '//within a few percent of it.',
+    'const float STARRY_LIGHT_ANGULAR_RADIUS = 0.00465;',
+    '//How much the ambient sky light drops in the shade of an overcast deck, against the',
+    '//direct beam. Cloud bases are lit from above and scatter much of it back down, so',
+    '//shade from the sky is always softer than shade from the sun.',
+    'const float STARRY_CLOUD_SKY_OCCLUSION = 0.5;',
+    '//Bounds on the sky light under one patch of cloud against the mean of the whole',
+    '//deck, for sky light that already carries the clouds on average (a captured dome).',
+    'const vec2 STARRY_CLOUD_SKY_CONTRAST_RANGE = vec2(0.5, 1.5);',
+    "//The sky term is the beam's own transmittance averaged over the deck, which stands in",
+    '//for the cloud overhead only while the light is high. Low down it is a slant path',
+    '//through every cloud for tens of kilometres, and where it is read slides away along',
+    '//the light at kilometres a second under a fast clock: at <sky-speed> 800, sun 6',
+    "//degrees up, the sky light on the whole terrain went from 1.09 to 0.69 of the deck's",
+    '//mean in one second, then 1.27, then back (measured 2026-11-09). So the term fades to',
+    "//the deck's mean between these cosines of the light's zenith angle, 26 and 9 degrees",
+    "//up: a cloud's depth over its spacing, where a ray stops crossing one cloud and starts",
+    '//crossing several.',
+    'const vec2 STARRY_CLOUD_SKY_LIGHT_HEIGHTS = vec2(0.15, 0.45);',
+    "//And under the moon it only comes in as twilight ends. Until then the sky's light is",
+    "//still the sun's afterglow, which the moon's shadows have no say over, and the sky",
+    '//term jumped the frame the directional light changed hands. Sun heights, 10 and 3',
+    '//degrees down.',
+    'const vec2 STARRY_CLOUD_MOON_SKY_LIGHT_SUN_HEIGHTS = vec2(-0.17, -0.05);',
+    '//The lowest a light is taken to stand, as the cosine of its zenith angle. Must match',
+    '//CLOUD_GROUND_SHADOW_MIN_COS_LIGHT in cloud-ground-shadow-map.glsl, which marches the',
+    '//ray this looks up.',
+    'const float STARRY_CLOUD_SHADOW_MIN_COS_LIGHT = 0.02;',
+    '//Where the fine cascade hands over to the wide one, as a fraction of its half width.',
+    'const float STARRY_CASCADE_BLEND_START = 0.8;',
+    '//Must match CLOUD_MAP_K in cloud-march.glsl.',
+    'const float STARRY_CLOUD_MAP_K = 1.0723687100246826;',
+
+    'vec3 starryWorldToSky(vec3 worldPosition){',
+      'vec3 d = worldPosition - starrySkyCameraPosition;',
+      'return vec3(-d.z, d.y, -d.x);',
+    '}',
+
+    '//Height above the observer, written so the planet radius cancels exactly (see',
+    '//cloudHeight in cloud-density.glsl).',
+    'float starryCloudHeight(vec3 q){',
+      'float s = 2.0 * starryCloudObserverRadius * q.y + dot(q, q);',
+      'return s / (sqrt(starryCloudObserverRadius * starryCloudObserverRadius + s) + starryCloudObserverRadius);',
+    '}',
+
+    'vec3 starryCloudLocalUp(vec3 q){',
+      'return normalize(vec3(q.x, q.y + starryCloudObserverRadius, q.z));',
+    '}',
+
+    '//One cascade, along one light: x the beam (direct plus what the clouds scatter',
+    "//forward along it, blurred by the light's own penumbra), y the same averaged over",
+    '//the deck overhead, for the sky light.',
+    'vec2 starryCloudShadowCascade(int cascade, vec2 xz, float reach, float drop, bool isMoon){',
+      '//Toroidal in the cloud field (see cloud-ground-shadow-map.glsl); the texture',
+      '//repeats, so the mips filter straight across the wrap.',
+      'vec4 c = starryCloudShadowCascades[cascade];',
+      'vec3 uvw = vec3(fract((xz + c.xy) / c.z), float(cascade));',
+      'float lodDirect = log2(max(2.0 * reach * STARRY_LIGHT_ANGULAR_RADIUS / c.w, 1.0));',
+      'float lodDiffuse = log2(max(2.0 * drop / c.w, 1.0));',
+      'vec4 sharp = textureLod(starryCloudShadowMap, uvw, lodDirect);',
+      'vec4 diffuse = textureLod(starryCloudShadowMap, uvw, lodDiffuse);',
+      'vec4 wide = textureLod(starryCloudShadowMap, uvw, lodDiffuse + 3.0);',
+      'return isMoon ? vec2(sharp.b + diffuse.a, wide.b + wide.a) : vec2(sharp.r + diffuse.g, wide.r + wide.g);',
+    '}',
+
+    '//Cloud transmittance at a world position along one light (sky frame, unit): x the',
+    '//beam, y the sky light, z the sky light averaged over the whole wide cascade. 1',
+    '//where nothing shades it.',
+    'vec3 starryCloudShadowAlong(vec3 worldPosition, vec3 light, bool isMoon){',
+      'if(starryCloudShadowOn < 0.5){',
+        'return vec3(1.0);',
+      '}',
+      'vec3 q = starryWorldToSky(worldPosition);',
+      'float h = starryCloudHeight(q);',
+      'float drop = max(starryCloudShadowPlaneHeight - h, 0.0);',
+      'float lightHeight = dot(light, starryCloudLocalUp(q));',
+      'float cosLight = max(lightHeight, STARRY_CLOUD_SHADOW_MIN_COS_LIGHT);',
+      '//Along the light to the plane: up to it from below, and back DOWN to it from above,',
+      '//so the ray from that point of the plane to the light passes through this one. The',
+      '//plane is the lowest base any cloud CAN have (stratus); the real bases mostly sit far',
+      '//above it, and everything between -- a hill, the air under a cumulus -- is still in',
+      "//that cloud's shadow.",
+      'float reach = (starryCloudShadowPlaneHeight - h) / cosLight;',
+      'vec2 xz = q.xz + light.xz * reach;',
+      'reach = abs(reach);',
+
+      '//The wide cascade everywhere, faded to its own mean past its edge...',
+      'vec4 wideCascade = starryCloudShadowCascades[1];',
+      'vec2 wideEdge = abs(xz - starryCloudShadowCentre) / (0.5 * wideCascade.z);',
+      'vec2 result = starryCloudShadowCascade(1, xz, reach, drop, isMoon);',
+      'vec4 farMean = textureLod(starryCloudShadowMap, vec3(0.5, 0.5, 1.0), 16.0);',
+      'float meanLight = isMoon ? farMean.b + farMean.a : farMean.r + farMean.g;',
+      'result = mix(result, vec2(meanLight), smoothstep(0.6, 1.0, max(wideEdge.x, wideEdge.y)));',
+
+      '//...and the fine one wherever it reaches, blended across the seam.',
+      'vec4 fineCascade = starryCloudShadowCascades[0];',
+      'vec2 fineEdge = abs(xz - starryCloudShadowCentre) / (0.5 * fineCascade.z);',
+      'float fine = 1.0 - smoothstep(STARRY_CASCADE_BLEND_START, 1.0, max(fineEdge.x, fineEdge.y));',
+      'if(fine > 0.0){',
+        'result = mix(result, starryCloudShadowCascade(0, xz, reach, drop, isMoon), fine);',
+      '}',
+
+      '//The sky term, only as far as this light can speak for the sky overhead.',
+      'float skyLightWeight = smoothstep(STARRY_CLOUD_SKY_LIGHT_HEIGHTS.x, STARRY_CLOUD_SKY_LIGHT_HEIGHTS.y, lightHeight);',
+      'if(isMoon){',
+        'skyLightWeight *= 1.0 - smoothstep(STARRY_CLOUD_MOON_SKY_LIGHT_SUN_HEIGHTS.x, STARRY_CLOUD_MOON_SKY_LIGHT_SUN_HEIGHTS.y, starrySunDirection.y);',
+      '}',
+      'result.y = mix(meanLight, result.y, skyLightWeight);',
+
+      '//Inside the decks the plane says less and less about this point, and above them',
+      '//nothing: it is fully lit by the top.',
+      'float aboveBase = smoothstep(starryCloudShadowFade.x, starryCloudShadowFade.y, h);',
+      'return mix(clamp(vec3(result, meanLight), 0.0, 1.0), vec3(1.0), aboveBase);',
+    '}',
+
+    '//Both lights at once: x sun beam, y moon beam, z sun sky light, w moon sky light.',
+    'vec4 starryCloudShadow(vec3 worldPosition){',
+      'vec3 sun = starryCloudShadowAlong(worldPosition, starrySunDirection, false);',
+      'vec3 moon = starryCloudShadowAlong(worldPosition, starryMoonDirection, true);',
+      'return vec4(sun.x, moon.x, sun.y, moon.y);',
+    '}',
+
+    "//The sky's one directional light, which is the sun by day and the moon by night:",
+    "//x the beam, y the sky light, z the deck's mean sky light. Call this once and hand",
+    '//it to the helpers below, where a shader wants more than one of them.',
+    'vec3 starryCloudDominantShadow(vec3 worldPosition){',
+      'bool isMoon = starryDominantLightIsMoon > 0.5;',
+      'return starryCloudShadowAlong(worldPosition, isMoon ? starryMoonDirection : starrySunDirection, isMoon);',
+    '}',
+
+    'float starryCloudLightVisibility(vec3 worldPosition){',
+      'return starryCloudDominantShadow(worldPosition).x;',
+    '}',
+
+    "//For three's hemisphere and ambient lights. The sky fills them from its clear sky",
+    "//tables and then tints them with the clouds' mean (LightingManager), so they need",
+    '//only this spot against the deck as a whole. Untinted, they take the dimming whole:',
+    '//the sky dims under a deck, but never as deeply as the beam does.',
+    'float starryCloudSkyContrastFrom(vec3 dominantShadow);',
+    'float starryCloudSkyVisibilityFrom(vec3 dominantShadow){',
+      'if(starryCloudSkyLightTinted > 0.5){',
+        'return starryCloudSkyContrastFrom(dominantShadow);',
+      '}',
+      'return mix(1.0, dominantShadow.y, STARRY_CLOUD_SKY_OCCLUSION);',
+    '}',
+
+    'float starryCloudSkyVisibility(vec3 worldPosition){',
+      'return starryCloudSkyVisibilityFrom(starryCloudDominantShadow(worldPosition));',
+    '}',
+
+    '//For sky light that already carries the clouds on average, like an environment map',
+    '//captured from the dome: only this spot against the deck as a whole, darker under',
+    '//a cloud and brighter in a gap, so an even overcast is not counted twice.',
+    'float starryCloudSkyContrastFrom(vec3 dominantShadow){',
+      'float ratio = dominantShadow.y / max(dominantShadow.z, 0.02);',
+      'return clamp(mix(1.0, ratio, STARRY_CLOUD_SKY_OCCLUSION), STARRY_CLOUD_SKY_CONTRAST_RANGE.x, STARRY_CLOUD_SKY_CONTRAST_RANGE.y);',
+    '}',
+
+    '//The clouds along a world direction as the observer sees them, premultiplied: rgb',
+    "//their light, a their opacity, in the sky's own radiance units (the units of its",
+    '//atmosphere tables). A direction below the horizon reads the horizon, which is what',
+    '//a reflection off a wave tilted toward the viewer would see. No clouds, vec4(0).',
+    'vec4 starryCloudSkyAt(vec3 worldDirection){',
+      'if(starryCloudSkyOn < 0.5){',
+        'return vec4(0.0);',
+      '}',
+      'vec3 d = vec3(-worldDirection.z, max(worldDirection.y, 0.0), -worldDirection.x);',
+      'float len = length(d);',
+      'if(len < 1e-6){',
+        'return vec4(0.0);',
+      '}',
+      'd /= len;',
+      'vec2 uv = 0.5 + 0.5 * d.xz / ((1.0 + d.y) * STARRY_CLOUD_MAP_K);',
+      'return textureLod(starryCloudSkyMap, uv, 0.0);',
+    '}',
+
+    '//The same, averaged over a cone of directions angularRadius (radians) across: the',
+    '//clouds in a glossy reflection, where the facets under one pixel each mirror a',
+    '//different patch of sky. The map has no mips, so a small disk of taps; the',
+    '//stereographic map is conformal, so a cone of directions is a circle on it, its',
+    '//radius scaled by how the projection stretches toward the horizon.',
+    'const int STARRY_CLOUD_BLUR_TAPS = 8;',
+    'vec4 starryCloudSkyAtBlurred(vec3 worldDirection, float angularRadius){',
+      'if(starryCloudSkyOn < 0.5){',
+        'return vec4(0.0);',
+      '}',
+      'vec3 d = vec3(-worldDirection.z, max(worldDirection.y, 0.0), -worldDirection.x);',
+      'float len = length(d);',
+      'if(len < 1e-6){',
+        'return vec4(0.0);',
+      '}',
+      'd /= len;',
+      'vec2 p = d.xz / (1.0 + d.y);',
+      'vec2 uv = 0.5 + 0.5 * p / STARRY_CLOUD_MAP_K;',
+      'float uvRadius = angularRadius * 0.25 * (1.0 + dot(p, p)) / STARRY_CLOUD_MAP_K;',
+      'float texel = 1.0 / float(textureSize(starryCloudSkyMap, 0).x);',
+      'if(uvRadius < texel){',
+        'return textureLod(starryCloudSkyMap, uv, 0.0);',
+      '}',
+      '//A Vogel disk: even coverage for any tap count.',
+      'vec4 sum = vec4(0.0);',
+      'for(int i = 0; i < STARRY_CLOUD_BLUR_TAPS; ++i){',
+        'float r = sqrt((float(i) + 0.5) / float(STARRY_CLOUD_BLUR_TAPS));',
+        'float phi = float(i) * 2.39996323;',
+        'sum += textureLod(starryCloudSkyMap, uv + uvRadius * r * vec2(cos(phi), sin(phi)), 0.0);',
+      '}',
+      'return sum / float(STARRY_CLOUD_BLUR_TAPS);',
+    '}',
+
+    '//A clear sky radiance along a world direction, with the clouds composited over it',
+    "//exactly as the dome does it. clearSky must be in the sky's own units, as from the",
+    '//atmosphere tables -- not a tonemapped or sRGB sky. The blurred one takes the clouds',
+    '//over a cone angularRadius across (starryCloudSkyAtBlurred).',
+    'vec3 starryCloudySkyRadiance(vec3 worldDirection, vec3 clearSky){',
+      'vec4 cloud = starryCloudSkyAt(worldDirection);',
+      'return clearSky * (1.0 - cloud.a) + cloud.rgb;',
+    '}',
+
+    'vec3 starryCloudySkyRadianceBlurred(vec3 worldDirection, vec3 clearSky, float angularRadius){',
+      'vec4 cloud = starryCloudSkyAtBlurred(worldDirection, angularRadius);',
+      'return clearSky * (1.0 - cloud.a) + cloud.rgb;',
+    '}',
+
+    "//For a shader that only has view space light directions, like three's own lighting",
+    "//loop: 1 for any light that is not the sky's.",
+    'float starryCloudVisibilityForViewLight(vec3 lightDirectionView, vec3 worldPosition){',
+      'vec3 skyLightView = normalize((viewMatrix * vec4(starryLightDirectionWorld, 0.0)).xyz);',
+      'if(dot(lightDirectionView, skyLightView) < 0.9999){',
+        'return 1.0;',
+      '}',
+      'return starryCloudLightVisibility(worldPosition);',
+    '}',
+
+    '#endif',
+  ].join('\n')
+};
+
 //A collection of utilities for creating our custom HTML tags
 StarrySky.HTMLTagUtils = {};
 
@@ -5262,6 +8818,9 @@ window.customElements.define('sky-blue-noise-maps', class extends HTMLElement{})
 window.customElements.define('sky-solar-eclipse-map', class extends HTMLElement{});
 window.customElements.define('sky-eclipse-shadow-lut', class extends HTMLElement{});
 window.customElements.define('sky-aurora-maps', class extends HTMLElement{});
+window.customElements.define('sky-milky-way-emission-map', class extends HTMLElement{});
+window.customElements.define('sky-milky-way-absorption-map', class extends HTMLElement{});
+window.customElements.define('sky-halo-atlas', class extends HTMLElement{});
 
 StarrySky.DefaultData.fileNames = {
   moonDiffuseMap: 'lunar-diffuse-map.webp',
@@ -5307,7 +8866,10 @@ StarrySky.DefaultData.fileNames = {
   eclipseShadowLUT: 'eclipse-shadow-lut.webp',
   auroraMaps: [
     'aurora-map.webp'
-  ]
+  ],
+  milkyWayEmissionMap: 'milky-way-emission-map.webp',
+  milkyWayAbsorptionMap: 'milky-way-absorption-map.webp',
+  haloAtlas: 'halo-atlas.webp'
 };
 
 StarrySky.DefaultData.assetPaths = {
@@ -5325,6 +8887,9 @@ StarrySky.DefaultData.assetPaths = {
   starColorMap: './assets/star_data/' + StarrySky.DefaultData.fileNames.starColorMap,
   blueNoiseMaps: StarrySky.DefaultData.fileNames.blueNoiseMaps.map(x => './assets/blue_noise/' + x),
   auroraMaps: StarrySky.DefaultData.fileNames.auroraMaps.map(x => './assets/aurora_maps/' + x),
+  milkyWayEmissionMap: './assets/milky_way/' + StarrySky.DefaultData.fileNames.milkyWayEmissionMap,
+  milkyWayAbsorptionMap: './assets/milky_way/' + StarrySky.DefaultData.fileNames.milkyWayAbsorptionMap,
+  haloAtlas: './assets/halos/' + StarrySky.DefaultData.fileNames.haloAtlas,
 };
 
 //Clone the above, in the event that any paths are found to differ, we will
@@ -5399,13 +8964,16 @@ class SkyAssetsDir extends HTMLElement {
         'sky-blue-noise-maps': 'blueNoiseMaps',
         'sky-solar-eclipse-map': 'solarEclipseMap',
         'sky-eclipse-shadow-lut': 'eclipseShadowLUT',
-        'sky-aurora-maps': 'auroraMaps'
+        'sky-aurora-maps': 'auroraMaps',
+        'sky-milky-way-emission-map': 'milkyWayEmissionMap',
+        'sky-milky-way-absorption-map': 'milkyWayAbsorptionMap',
+        'sky-halo-atlas': 'haloAtlas'
       };
 
       if(self.hasAttribute('texture-path') && self.getAttribute('texture-path').toLowerCase() !== 'false'){
         const singleTextureKeys = ['moonDiffuseMap', 'moonNormalMap', 'moonRoughnessMap',
         'moonApertureSizeMap', 'moonApertureOrientationMap', 'starColorMap', 'solarEclipseMap',
-        'eclipseShadowLUT'];
+        'eclipseShadowLUT', 'milkyWayEmissionMap', 'milkyWayAbsorptionMap', 'haloAtlas'];
         const multiTextureKeys = ['starHashCubemap', 'dimStarDataMaps', 'medStarDataMaps', 'brightStarDataMaps',
         'blueNoiseMaps', 'auroraMaps'];
 
@@ -5464,6 +9032,13 @@ class SkyAssetsDir extends HTMLElement {
         for(let i = 0; i < 1; ++i){
           auroraMapPaths[i] = `${path}/${StarrySky.DefaultData.fileNames['auroraMaps'][i]}`;
         }
+      }
+      else if(self.hasAttribute('milky-way-path') && self.getAttribute('milky-way-path').toLowerCase() !== 'false'){
+        StarrySky.assetPaths['milkyWayEmissionMap'] = `${path}/${StarrySky.DefaultData.fileNames['milkyWayEmissionMap']}`;
+        StarrySky.assetPaths['milkyWayAbsorptionMap'] = `${path}/${StarrySky.DefaultData.fileNames['milkyWayAbsorptionMap']}`;
+      }
+      else if(self.hasAttribute('halo-path') && self.getAttribute('halo-path').toLowerCase() !== 'false'){
+        StarrySky.assetPaths['haloAtlas'] = `${path}/${StarrySky.DefaultData.fileNames['haloAtlas']}`;
       }
       else{
         //No category attribute - look for individual asset child tags and apply
@@ -5526,8 +9101,8 @@ StarrySky.DefaultData.lighting = {
     bloomEnabled: true,
     exposure: 1.0,
     threshold: 4.0,
-    strength: 2.5,
-    radius: 0.4
+    strength: 0.05,
+    radius: 0.0
   },
   moonBloom: {
     bloomEnabled: true,
@@ -6132,6 +9707,7 @@ window.customElements.define('sky-atomic-oxygen-color', class extends HTMLElemen
 window.customElements.define('sky-atomic-oxygen-cutoff', class extends HTMLElement{});
 window.customElements.define('sky-atomic-oxygen-intensity', class extends HTMLElement{});
 window.customElements.define('sky-aurora-raymarch-steps', class extends HTMLElement{});
+window.customElements.define('sky-aurora-activity', class extends HTMLElement{});
 window.customElements.define('sky-aurora-cutoff-distance', class extends HTMLElement{});
 window.customElements.define('sky-aurora-color-red', class extends HTMLElement{});
 window.customElements.define('sky-aurora-color-green', class extends HTMLElement{});
@@ -6159,6 +9735,20 @@ StarrySky.DefaultData.skyAurora = {
   molecularOxygenIntensity: 2.0,
   atomicOxygenCutOff: 0.12,
   atomicOxygenIntensity: 0.3,
+  //Set when a page gives its own emitter colour; otherwise AuroraRenderer uses the
+  //colour of the real emission lines.
+  nitrogenColorSet: false,
+  molecularOxygenColorSet: false,
+  atomicOxygenColorSet: false,
+  //Geomagnetic activity, the planetary Kp index: 0 quiet to 9 an extreme storm, and
+  //any value between. It brightens, speeds up, spreads and reddens the display
+  //overhead. AuroraRenderer reads it every frame, so it
+  //can be changed while the sky runs.
+  activity: 5.0,
+  //Substorms: every few minutes an arc brightens, breaks up into racing rays and
+  //fades into pulsating patches (AuroraRenderer). No tag; set this to false from
+  //script to hold the display steady.
+  substorms: true,
   raymarchSteps: 32,
   cutoffDistance: 1500,
   auroraEnabled: false
@@ -6195,10 +9785,11 @@ class SkyAurora extends HTMLElement {
       const atomicOxygenIntensityTags = self.getElementsByTagName('sky-atomic-oxygen-intensity');
       const raymarchStepsTags = self.getElementsByTagName('sky-aurora-raymarch-steps');
       const raymarchCutoffDistanceTags = self.getElementsByTagName('sky-aurora-cutoff-distance');
+      const activityTags = self.getElementsByTagName('sky-aurora-activity');
 
       [nitrogenColorTags, nitrogenCutoffTags, nitrogenIntensityTags, molecularOxygenColorTags, molecularOxygenCutoffTags, molecularOxygenIntensityTags,
       atomicOxygenColorTags, atomicOxygenCutoffTags, atomicOxygenIntensityTags, raymarchStepsTags,
-      raymarchCutoffDistanceTags].forEach(function(tags){
+      raymarchCutoffDistanceTags, activityTags].forEach(function(tags){
         if(tags.length > 1){
           console.error(`The <sky-aurora> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
         }
@@ -6228,6 +9819,7 @@ class SkyAurora extends HTMLElement {
       dataRef.atomicOxygenIntensity = atomicOxygenIntensityTags.length > 0 ? parseFloat(atomicOxygenIntensityTags[0].innerHTML) : dataRef.atomicOxygenIntensity;
       dataRef.raymarchSteps = raymarchStepsTags.length > 0 ? parseInt(raymarchStepsTags[0].innerHTML) : dataRef.raymarchSteps;
       dataRef.cutoffDistance = raymarchCutoffDistanceTags.length > 0 ? parseInt(raymarchCutoffDistanceTags[0].innerHTML) : dataRef.cutoffDistance;
+      dataRef.activity = activityTags.length > 0 ? parseFloat(activityTags[0].innerHTML) : dataRef.activity;
 
       //Clamp the values in our tags
       const clampAndWarn = StarrySky.HTMLTagUtils.clampAndWarn;
@@ -6241,9 +9833,11 @@ class SkyAurora extends HTMLElement {
 
       dataRef.raymarchSteps = clampAndWarn(dataRef.raymarchSteps, 4, Infinity, '<sky-aurora-raymarch-steps>');
       dataRef.cutoffDistance = clampAndWarn(dataRef.cutoffDistance, 1, 10000, '<sky-aurora-cutoff-distance>');
+      dataRef.activity = clampAndWarn(dataRef.activity, 0.0, 9.0, '<sky-aurora-activity>');
 
       //Parse our nitrogen color
       if(nitrogenColorTags.length === 1){
+        dataRef.nitrogenColorSet = true;
         const firstNitrogenColorTagGroup = nitrogenColorTags[0];
         const nitrogenColor = dataRef.nitrogenColor;
         if(firstNitrogenColorTagGroup.getElementsByTagName('sky-aurora-color-red').length > 0){
@@ -6259,6 +9853,7 @@ class SkyAurora extends HTMLElement {
 
       //Parse our molecular oxygen color
       if(molecularOxygenColorTags.length === 1){
+        dataRef.molecularOxygenColorSet = true;
         const firstMolecularOxygenColorTagGroup = molecularOxygenColorTags[0];
         const molecularOxygenColor = dataRef.molecularOxygenColor;
         if(firstMolecularOxygenColorTagGroup.getElementsByTagName('sky-aurora-color-red').length > 0){
@@ -6274,6 +9869,7 @@ class SkyAurora extends HTMLElement {
 
       //Parse our atomic oxygen color
       if(atomicOxygenColorTags.length === 1){
+        dataRef.atomicOxygenColorSet = true;
         const firstAtomicOxygenColorTagGroup = atomicOxygenColorTags[0];
         const atomicOxygenColor = dataRef.atomicOxygenColor;
         if(firstAtomicOxygenColorTagGroup.getElementsByTagName('sky-aurora-color-red').length > 0){
@@ -6296,6 +9892,7 @@ window.customElements.define('sky-aurora', SkyAurora);
 
 //child tags
 window.customElements.define('sky-cloud-coverage', class extends HTMLElement{});
+window.customElements.define('sky-cloud-type', class extends HTMLElement{});
 window.customElements.define('sky-cloud-start-height', class extends HTMLElement{});
 window.customElements.define('sky-cloud-end-height', class extends HTMLElement{});
 window.customElements.define('sky-cloud-fade-out-start-percent', class extends HTMLElement{});
@@ -6305,17 +9902,44 @@ window.customElements.define('sky-cloud-velocity-y', class extends HTMLElement{}
 window.customElements.define('sky-cloud-start-seed', class extends HTMLElement{});
 window.customElements.define('sky-cloud-raymarch-steps', class extends HTMLElement{});
 window.customElements.define('sky-cloud-cutoff-distance', class extends HTMLElement{});
+window.customElements.define('sky-mid-cloud-coverage', class extends HTMLElement{});
+window.customElements.define('sky-mid-cloud-type', class extends HTMLElement{});
+window.customElements.define('sky-mid-cloud-height', class extends HTMLElement{});
+window.customElements.define('sky-cloud-resolution', class extends HTMLElement{});
+window.customElements.define('sky-cloud-shadow-resolution', class extends HTMLElement{});
 
 StarrySky.DefaultData.skyCloud = {
   coverage: 70.0,
+  //0 stratus, 0.25 stratocumulus, 0.5 cumulus, 0.75 congestus, 1 cumulonimbus --
+  //the same scale as the-cloud-factory's low deck.
+  type: 0.5,
+  //The condensation level, where cumulus bases sit; each species' own base and
+  //depth come from the meteorology relative to it (cloud-density.glsl).
   startHeight: 1000.0,
-  endHeight: 2500.0,
+  //A cap on how high anything builds -- by default the tropopause, so cumulonimbus
+  //can reach their 11km tops.
+  endHeight: 12000.0,
   fadeOutStartPercent: 90.0,
   fadeInEndPercent: 10.0,
   velocity: new THREE.Vector2(40.0, 40.0),
   startSeed: Date.now() % (86400 * 365),
   numberOfRayMarchSteps: 32.0,
-  cutoffDistance: 40000.0,
+  //Clouds now follow the curve of the Earth down to the horizon, which from the
+  //ground is ~110km away for a 1km cloud base. They thin out over the last 40% of
+  //this distance rather than stopping dead.
+  cutoffDistance: 160000.0,
+  //A multiplier on the resolution of the cloud map (see SkyDirector). The march cost
+  //goes with its square: 2 is about four times the march time of 1.
+  resolution: 1.0,
+  //A multiplier, like `resolution`, on the clouds' shadow map on the ground (two cascades,
+  //8km and 90km; 1 = 768 texels a side). The bake goes with its square: 0.67 is under half
+  //the cost, 1.33 sharper shadow edges for nearly twice it.
+  shadowResolution: 1.0,
+  //A second deck above the first: 0 altocumulus .. 1 altostratus, off by default.
+  midCoverage: 0.0,
+  midType: 0.0,
+  //Its base, in meters above the observer. Mid level clouds live 2 to 7km up.
+  midHeight: 4000.0,
   cloudsEnabled: false
 };
 
@@ -6340,6 +9964,7 @@ class SkyClouds extends HTMLElement {
       //The mere presence of this tag enables clouds
       dataRef.cloudsEnabled = true;
       const cloudCoverageTags = self.getElementsByTagName('sky-cloud-coverage');
+      const cloudTypeTags = self.getElementsByTagName('sky-cloud-type');
       const startHeightTags = self.getElementsByTagName('sky-cloud-start-height');
       const endHeightTags = self.getElementsByTagName('sky-cloud-end-height');
       const fadeOutStartPercentTags = self.getElementsByTagName('sky-cloud-fade-out-start-percent');
@@ -6349,16 +9974,22 @@ class SkyClouds extends HTMLElement {
       const startSeedTags = self.getElementsByTagName('sky-cloud-start-seed');
       const raymarchStepsTags = self.getElementsByTagName('sky-cloud-raymarch-steps');
       const cutoffDistanceTags = self.getElementsByTagName('sky-cloud-cutoff-distance');
+      const midCoverageTags = self.getElementsByTagName('sky-mid-cloud-coverage');
+      const midTypeTags = self.getElementsByTagName('sky-mid-cloud-type');
+      const midHeightTags = self.getElementsByTagName('sky-mid-cloud-height');
+      const resolutionTags = self.getElementsByTagName('sky-cloud-resolution');
+      const shadowResolutionTags = self.getElementsByTagName('sky-cloud-shadow-resolution');
 
-      [cloudCoverageTags, startHeightTags, endHeightTags, endHeightTags, fadeOutStartPercentTags,
+      [cloudCoverageTags, cloudTypeTags, startHeightTags, endHeightTags, endHeightTags, fadeOutStartPercentTags,
       fadeInEndPercentTags, cloudVelocityXTags, cloudVelocityYTags, startSeedTags,
-      raymarchStepsTags, cutoffDistanceTags].forEach(function(tags){
+      raymarchStepsTags, cutoffDistanceTags, midCoverageTags, midTypeTags, midHeightTags, resolutionTags, shadowResolutionTags].forEach(function(tags){
         if(tags.length > 1){
           console.error(`The <sky-cloud-parameters> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
         }
       });
 
       dataRef.coverage = cloudCoverageTags.length > 0 ? parseFloat(cloudCoverageTags[0].innerHTML) : dataRef.coverage;
+      dataRef.type = cloudTypeTags.length > 0 ? parseFloat(cloudTypeTags[0].innerHTML) : dataRef.type;
       dataRef.startHeight = startHeightTags.length > 0 ? parseFloat(startHeightTags[0].innerHTML) : dataRef.startHeight;
       dataRef.endHeight = endHeightTags.length > 0 ? parseFloat(endHeightTags[0].innerHTML) : dataRef.endHeight;
       dataRef.fadeOutStartPercent = fadeOutStartPercentTags.length > 0 ? parseFloat(fadeOutStartPercentTags[0].innerHTML) : dataRef.fadeOutStartPercent;
@@ -6366,6 +9997,11 @@ class SkyClouds extends HTMLElement {
       dataRef.startSeed = startSeedTags.length > 0 ? parseInt(startSeedTags[0].innerHTML) : dataRef.startSeed;
       dataRef.numberOfRayMarchSteps = raymarchStepsTags.length > 0 ? parseInt(raymarchStepsTags[0].innerHTML) : dataRef.numberOfRayMarchSteps;
       dataRef.cutoffDistance = cutoffDistanceTags.length > 0 ? parseFloat(cutoffDistanceTags[0].innerHTML) : dataRef.cutoffDistance;
+      dataRef.midCoverage = midCoverageTags.length > 0 ? parseFloat(midCoverageTags[0].innerHTML) : dataRef.midCoverage;
+      dataRef.midType = midTypeTags.length > 0 ? parseFloat(midTypeTags[0].innerHTML) : dataRef.midType;
+      dataRef.midHeight = midHeightTags.length > 0 ? parseFloat(midHeightTags[0].innerHTML) : dataRef.midHeight;
+      dataRef.resolution = resolutionTags.length > 0 ? parseFloat(resolutionTags[0].innerHTML) : dataRef.resolution;
+      dataRef.shadowResolution = shadowResolutionTags.length > 0 ? parseFloat(shadowResolutionTags[0].innerHTML) : dataRef.shadowResolution;
 
       //Handle the special case of our xy values
       let velocityDataX = cloudVelocityXTags.length > 0 ? parseFloat(cloudVelocityXTags[0].innerHTML) : dataRef.velocity.x;
@@ -6374,13 +10010,21 @@ class SkyClouds extends HTMLElement {
       //Clamp the values in our tags
       const clampAndWarn = StarrySky.HTMLTagUtils.clampAndWarn;
       dataRef.coverage = clampAndWarn(dataRef.coverage, 0.0, 100.0, '<sky-cloud-coverage>');
-      dataRef.coverage = (100.0 - (dataRef.coverage + 20.0) * 0.5833333333333) / 100.0; //Clouds don't start until 20% and end at 70%
+      //A plain fraction now. The old remap was a threshold tuned to the retired fBm
+      //density; the new density takes coverage directly (see cloud-density.glsl).
+      dataRef.coverage = dataRef.coverage / 100.0;
+      dataRef.type = clampAndWarn(dataRef.type, 0.0, 1.0, '<sky-cloud-type>');
       dataRef.startHeight = clampAndWarn(dataRef.startHeight, 0.0, 100000.0, '<sky-cloud-start-height>');
       dataRef.endHeight = clampAndWarn(dataRef.endHeight, 0.1, 9999999.9, '<sky-cloud-end-height>');
       dataRef.fadeOutStartPercent = clampAndWarn(dataRef.fadeOutStartPercent, 0.01, 100.0, '<sky-cloud-fade-out-start-percent>') / 100.0;
       dataRef.fadeInEndPercent = clampAndWarn(dataRef.fadeInEndPercent, 0.0, 99.99, '<sky-cloud-fade-in-end-percent>') / 100.0;
       dataRef.startSeed = clampAndWarn(dataRef.startSeed, 0, Number.MAX_SAFE_INTEGER, '<sky-cloud-start-seed>');
       dataRef.cutoffDistance = clampAndWarn(dataRef.cutoffDistance, 0.1, 9999999.9, '<sky-cloud-cutoff-distance>');
+      dataRef.midCoverage = clampAndWarn(dataRef.midCoverage, 0.0, 100.0, '<sky-mid-cloud-coverage>') / 100.0;
+      dataRef.midType = clampAndWarn(dataRef.midType, 0.0, 1.0, '<sky-mid-cloud-type>');
+      dataRef.midHeight = clampAndWarn(dataRef.midHeight, 0.0, 100000.0, '<sky-mid-cloud-height>');
+      dataRef.resolution = clampAndWarn(dataRef.resolution, 0.5, 3.0, '<sky-cloud-resolution>');
+      dataRef.shadowResolution = clampAndWarn(dataRef.shadowResolution, 0.25, 2.5, '<sky-cloud-shadow-resolution>');
       velocityDataX = clampAndWarn(velocityDataX, -9999.0, 9999.0, '<sky-cloud-velocity-x>');
       velocityDataY = clampAndWarn(velocityDataY, -9999.0, 9999.0, '<sky-cloud-velocity-y>');
       dataRef.velocity.x = velocityDataX;
@@ -6392,6 +10036,303 @@ class SkyClouds extends HTMLElement {
   }
 }
 window.customElements.define('sky-clouds', SkyClouds);
+
+//Child tags
+window.customElements.define('sky-milky-way-enabled', class extends HTMLElement{});
+window.customElements.define('sky-milky-way-intensity', class extends HTMLElement{});
+
+StarrySky.DefaultData.skyMilkyWay = {
+  //Unlike <sky-aurora> and <sky-clouds>, whose mere presence switches the
+  //feature on, the Milky Way is on by default -- a night sky without the
+  //galactic band is the unusual case. So this default is true, and
+  //<sky-milky-way-enabled>false</sky-milky-way-enabled> is the opt-out.
+  milkyWayEnabled: true,
+  milkyWayIntensity: 0.7
+};
+
+class SkyMilkyWay extends HTMLElement {
+  constructor(){
+    super();
+
+    //Check if there are any child elements. Otherwise set them to the default.
+    this.skyDataLoaded = false;
+    this.data = StarrySky.DefaultData.skyMilkyWay;
+  }
+
+  connectedCallback(){
+    //Hide the element
+    this.style.display = "none";
+
+    const self = this;
+    document.addEventListener('DOMContentLoaded', function(evt){
+      //Data Ref
+      const dataRef = self.data;
+
+      const enabledTags = self.getElementsByTagName('sky-milky-way-enabled');
+      const intensityTags = self.getElementsByTagName('sky-milky-way-intensity');
+
+      [enabledTags, intensityTags].forEach(function(tags){
+        if(tags.length > 1){
+          console.error(`The <sky-milky-way> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
+        }
+      });
+
+      //Parse the values in our tags
+      if(enabledTags.length > 0){
+        dataRef.milkyWayEnabled = enabledTags[0].innerHTML.trim().toLowerCase() !== 'false';
+      }
+      dataRef.milkyWayIntensity = intensityTags.length > 0 ? parseFloat(intensityTags[0].innerHTML) : dataRef.milkyWayIntensity;
+
+      //Clamp the values in our tags
+      const clampAndWarn = StarrySky.HTMLTagUtils.clampAndWarn;
+      dataRef.milkyWayIntensity = clampAndWarn(dataRef.milkyWayIntensity, 0.0, Infinity, '<sky-milky-way-intensity>');
+
+      self.skyDataLoaded = true;
+      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+    });
+  }
+};
+window.customElements.define('sky-milky-way', SkyMilkyWay);
+
+//Child tags
+window.customElements.define('sky-halo-display', class extends HTMLElement{});
+window.customElements.define('sky-halo-moon-display', class extends HTMLElement{});
+window.customElements.define('sky-halo-temperature', class extends HTMLElement{});
+window.customElements.define('sky-halo-turbulence', class extends HTMLElement{});
+window.customElements.define('sky-halo-crystal-size', class extends HTMLElement{});
+window.customElements.define('sky-halo-ice-cloud', class extends HTMLElement{});
+window.customElements.define('sky-halo-intensity', class extends HTMLElement{});
+window.customElements.define('sky-halo-sun-intensity', class extends HTMLElement{});
+window.customElements.define('sky-halo-moon-intensity', class extends HTMLElement{});
+window.customElements.define('sky-halo-random-crystals', class extends HTMLElement{});
+window.customElements.define('sky-halo-plate-crystals', class extends HTMLElement{});
+window.customElements.define('sky-halo-column-crystals', class extends HTMLElement{});
+
+StarrySky.DefaultData.skyHalos = {
+  //How much thin, high ice cloud (cirrostratus) is up there, 0 to 1. Halos are sunlight
+  //turned by ice crystals, so with no ice in the sky there is nothing to see. Every halo
+  //scales with it. AtmosphereRenderer reads it every frame, so it can be changed while
+  //the sky runs -- fade it up as a front approaches, which is the classic halo forecast.
+  iceCloud: 0.6,
+  //Overall brightness of every halo, sun and moon alike.
+  intensity: 1.0,
+  //The sun's halos and the moon's are set separately, on top of the overall intensity, so
+  //either can be turned right down or up. Physically the moon's are the easier to see: the
+  //ice turns moonlight just as it turns sunlight, but against a dark sky, to eyes that
+  //have adapted to the dark, with no glare beside them -- so a night can show a clear lunar
+  //halo under a veil the noon sun could not light. Neither follows the other.
+  sunIntensity: 1.0,
+  //Colourless and fainter by default: the eye cannot see the colour of a halo in the dark.
+  moonIntensity: 0.3,
+
+  //WHICH halos show depends on the ice: its shape, how it is oriented and how big it is.
+  //These describe that ice, and StarrySky.HaloCrystals.resolve turns them into the strength
+  //of the three baked crystal populations every frame, so all of them can change while the
+  //sky runs. From strongest to weakest, the crystal mix comes from
+  //  1. the <sky-halo-random/plate/column-crystals> tags, each for its own share
+  //  2. <sky-halo-display>, a named mix:
+  //       ring     the 22 degree halo, and the faint 46 degree halo
+  //       sundogs  sundogs, the parhelic circle and the circumzenithal arc, over a faint ring
+  //       arcs     tangent arcs and the circumscribed halo, over a faint ring
+  //       mixed    all of them at once
+  //  3. <sky-halo-temperature>, the temperature where the ice grew, which decides whether it
+  //     grew plates or columns
+  //  4. otherwise `ring`.
+  display: null,
+  temperature: null,
+  //Ice only stays lined up in calm air. In turbulence the crystals tumble, and only the
+  //rings, which need no alignment, survive. 0 is perfectly calm, 1 is a gale.
+  turbulence: 0.0,
+  //Diameter of the crystals in micrometres. Small crystals diffract the light into a blur
+  //and are too light to stay oriented; sundogs and arcs need larger ones than rings do.
+  crystalSize: 50.0,
+  //The moon takes the sun's mix unless <sky-halo-moon-display> gives it a display of its own.
+  moonDisplay: null,
+  //Set by the crystal tags; null leaves that share to the display or the temperature.
+  crystalOverrides: {random: null, plate: null, column: null},
+
+  //Baked radiance to sky radiance: how bright the peak of a halo is against the sun's own
+  //scattered light. Not a tag; it is the calibration of the bake against this sky.
+  radianceScale: 0.05,
+  //The layout of the baked atlas. This must match src/python/halo-baker/bake.py, which
+  //checks it (`./run.sh --check-js`), and the layer order is mirrored by the HALO_*_LAYER
+  //constants in halo-functions.glsl: layer 0 is the random population, then one plate
+  //layer per sun elevation step, then one column layer per step.
+  atlas: {
+    tileWidth: 320,
+    tileHeight: 128,
+    columns: 5,
+    thetaMaxDegrees: 100.0,
+    elevationStepDegrees: 6.0,
+    elevationLayers: 12
+  },
+  //The mere presence of <sky-halos> switches this on.
+  halosEnabled: false
+};
+
+//Turns a description of the ice into the strength of each baked crystal population.
+StarrySky.HaloCrystals = (function(){
+  //[random, plate, column]
+  const displays = {
+    ring: [1.0, 0.0, 0.0],
+    sundogs: [0.3, 1.0, 0.0],
+    arcs: [0.3, 0.0, 1.0],
+    mixed: [1.0, 0.6, 0.4]
+  };
+
+  const smoothstep = function(x, edge0, edge1){
+    const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0.0), 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  };
+  const bump = function(x, center, width){
+    const t = (x - center) / width;
+    return Math.exp(-t * t);
+  };
+
+  //What grows where, after Nakaya's habit diagram: plates just under freezing and around
+  //-15 C, columns from -4 to -10 C, and columns again -- with a few thick plates -- once it
+  //is colder than about -22 C, which is where cirrus lives. Approximate on purpose: the
+  //real answer also depends on how saturated the air is, which the sky does not know.
+  const mixFromTemperature = function(celsius){
+    const plate = Math.max(bump(celsius, -15.0, 5.5), 0.6 * bump(celsius, -1.5, 2.0), 0.25 * smoothstep(celsius, -25.0, -40.0));
+    const column = Math.max(bump(celsius, -6.0, 2.5), 0.8 * smoothstep(celsius, -20.0, -32.0));
+    return [1.0, plate, column];
+  };
+
+  const baseMix = function(display, data){
+    if(display !== null){
+      return displays[display].slice();
+    }
+    if(data.temperature !== null){
+      return mixFromTemperature(data.temperature);
+    }
+    return displays.ring.slice();
+  };
+
+  return {
+    displays: displays,
+    mixFromTemperature: mixFromTemperature,
+
+    //Returns {sun: [random, plate, column], moon: [random, plate, column]}, each including
+    //the effect of turbulence and crystal size.
+    resolve: function(data){
+      const sun = baseMix(data.display, data);
+      const overrides = [data.crystalOverrides.random, data.crystalOverrides.plate, data.crystalOverrides.column];
+      for(let i = 0; i < 3; ++i){
+        if(overrides[i] !== null){
+          sun[i] = overrides[i];
+        }
+      }
+      //The moon follows the sun, tags and all, unless it was given a display of its own.
+      const moon = data.moonDisplay !== null ? displays[data.moonDisplay].slice() : sun.slice();
+
+      //Turbulence and size only touch the ice that needs to stay lined up, and size dims
+      //every halo as the crystals shrink to nothing.
+      const oriented = (1.0 - data.turbulence) * smoothstep(data.crystalSize, 20.0, 45.0);
+      const visible = smoothstep(data.crystalSize, 8.0, 25.0);
+      const shape = function(mix){
+        mix[0] *= visible;
+        mix[1] *= visible * oriented;
+        mix[2] *= visible * oriented;
+        return mix;
+      };
+      return {sun: shape(sun), moon: shape(moon)};
+    }
+  };
+})();
+
+class SkyHalos extends HTMLElement {
+  constructor(){
+    super();
+
+    //Check if there are any child elements. Otherwise set them to the default.
+    this.skyDataLoaded = false;
+    this.data = StarrySky.DefaultData.skyHalos;
+  }
+
+  connectedCallback(){
+    //Hide the element
+    this.style.display = "none";
+
+    const self = this;
+    document.addEventListener('DOMContentLoaded', function(evt){
+      //Data Ref
+      const dataRef = self.data;
+
+      //The mere presence of this tag enables halos
+      dataRef.halosEnabled = true;
+      const displayTags = self.getElementsByTagName('sky-halo-display');
+      const moonDisplayTags = self.getElementsByTagName('sky-halo-moon-display');
+      const temperatureTags = self.getElementsByTagName('sky-halo-temperature');
+      const turbulenceTags = self.getElementsByTagName('sky-halo-turbulence');
+      const crystalSizeTags = self.getElementsByTagName('sky-halo-crystal-size');
+      const sunIntensityTags = self.getElementsByTagName('sky-halo-sun-intensity');
+      const iceCloudTags = self.getElementsByTagName('sky-halo-ice-cloud');
+      const intensityTags = self.getElementsByTagName('sky-halo-intensity');
+      const randomTags = self.getElementsByTagName('sky-halo-random-crystals');
+      const plateTags = self.getElementsByTagName('sky-halo-plate-crystals');
+      const columnTags = self.getElementsByTagName('sky-halo-column-crystals');
+      const moonIntensityTags = self.getElementsByTagName('sky-halo-moon-intensity');
+
+      [displayTags, moonDisplayTags, temperatureTags, turbulenceTags, crystalSizeTags, sunIntensityTags,
+      iceCloudTags, intensityTags, randomTags, plateTags, columnTags, moonIntensityTags].forEach(function(tags){
+        if(tags.length > 1){
+          console.error(`The <sky-halos> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
+        }
+      });
+
+      const readDisplay = function(tags, current){
+        if(tags.length === 0){
+          return current;
+        }
+        const display = tags[0].innerHTML.trim().toLowerCase();
+        if(display in StarrySky.HaloCrystals.displays){
+          return display;
+        }
+        console.error(`<${tags[0].tagName.toLowerCase()}> must be one of ${Object.keys(StarrySky.HaloCrystals.displays).join(', ')}. "${display}" found.`);
+        return current;
+      };
+      dataRef.display = readDisplay(displayTags, dataRef.display);
+      dataRef.moonDisplay = readDisplay(moonDisplayTags, dataRef.moonDisplay);
+
+      //Parse the values in our tags
+      const readNumber = function(tags, current){
+        return tags.length > 0 ? parseFloat(tags[0].innerHTML) : current;
+      };
+      dataRef.temperature = readNumber(temperatureTags, dataRef.temperature);
+      dataRef.turbulence = readNumber(turbulenceTags, dataRef.turbulence);
+      dataRef.crystalSize = readNumber(crystalSizeTags, dataRef.crystalSize);
+      dataRef.iceCloud = readNumber(iceCloudTags, dataRef.iceCloud);
+      dataRef.sunIntensity = readNumber(sunIntensityTags, dataRef.sunIntensity);
+      dataRef.intensity = readNumber(intensityTags, dataRef.intensity);
+      dataRef.moonIntensity = readNumber(moonIntensityTags, dataRef.moonIntensity);
+      dataRef.crystalOverrides.random = readNumber(randomTags, dataRef.crystalOverrides.random);
+      dataRef.crystalOverrides.plate = readNumber(plateTags, dataRef.crystalOverrides.plate);
+      dataRef.crystalOverrides.column = readNumber(columnTags, dataRef.crystalOverrides.column);
+
+      //Clamp the values in our tags
+      const clampAndWarn = StarrySky.HTMLTagUtils.clampAndWarn;
+      if(dataRef.temperature !== null){
+        dataRef.temperature = clampAndWarn(dataRef.temperature, -90.0, 30.0, '<sky-halo-temperature>');
+      }
+      dataRef.turbulence = clampAndWarn(dataRef.turbulence, 0.0, 1.0, '<sky-halo-turbulence>');
+      dataRef.crystalSize = clampAndWarn(dataRef.crystalSize, 1.0, 1000.0, '<sky-halo-crystal-size>');
+      dataRef.iceCloud = clampAndWarn(dataRef.iceCloud, 0.0, 1.0, '<sky-halo-ice-cloud>');
+      dataRef.sunIntensity = clampAndWarn(dataRef.sunIntensity, 0.0, Infinity, '<sky-halo-sun-intensity>');
+      dataRef.intensity = clampAndWarn(dataRef.intensity, 0.0, Infinity, '<sky-halo-intensity>');
+      dataRef.moonIntensity = clampAndWarn(dataRef.moonIntensity, 0.0, Infinity, '<sky-halo-moon-intensity>');
+      ['random', 'plate', 'column'].forEach(function(population){
+        if(dataRef.crystalOverrides[population] !== null){
+          dataRef.crystalOverrides[population] = clampAndWarn(dataRef.crystalOverrides[population], 0.0, Infinity, `<sky-halo-${population}-crystals>`);
+        }
+      });
+
+      self.skyDataLoaded = true;
+      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+    });
+  }
+};
+window.customElements.define('sky-halos', SkyHalos);
 
 StarrySky.LUTlibraries.AtmosphericLUTLibrary = function(data, renderer, scene){
   this.renderer = renderer;
@@ -6793,12 +10734,21 @@ StarrySky.LUTlibraries.AtmosphericLUTLibrary = function(data, renderer, scene){
   this.rayleighScatteringSum = multipleScatteringRayleigh3DLUT;
 }
 
+//The three star tiers are one family: same format, same filtering, same wrapping, and
+//they differ only in size. They therefore collapse into a single sampler2DArray, taking
+//the atmosphere and moon programs down by two texture units each.
+//
+//The tiers keep their native sizes. Each renders at its own resolution into the
+//bottom-left corner of a 128x64 layer through the viewport, so the bake shader still sees
+//the resolution it was written for and nothing about it has to change. The remainder of
+//the smaller layers is never sampled, because the consumer reads this array with
+//texelFetch and integer star indices rather than normalized UVs.
 StarrySky.LUTlibraries.StellarLUTLibrary = function(data, renderer, scene){
   this.renderer = renderer;
-  this.dimStarDataMap;
-  this.medStarDataMap;
-  this.brightStarDataMap;
-  this.noiseMap;
+  //Stays undefined until every tier has been baked. A half-filled array would hand the
+  //sky shader zeroed star data, which decodes to magnitude zero -- a sky full of
+  //impossibly bright stars for as long as the remaining tiers take to load.
+  this.starDataArray = undefined;
 
   //Enable the OES_texture_float_linear extension
   if(!renderer.capabilities.isWebGL2 && !renderer.extensions.get("OES_texture_float_linear")){
@@ -6813,191 +10763,167 @@ StarrySky.LUTlibraries.StellarLUTLibrary = function(data, renderer, scene){
   }
   const materials = StarrySky.Materials.Stars;
 
-  this.dimStarDataRenderer = new THREE.StarrySkyComputationRenderer(128, 64, renderer);
-  this.dimStarMapTexture = this.dimStarDataRenderer.createTexture();
-  this.dimStarMapVar = this.dimStarDataRenderer.addVariable('dimStarMapTexture',
+  //Layer indices, mirrored by DIM_STAR_LAYER, MED_STAR_LAYER and BRIGHT_STAR_LAYER in
+  //atmosphere-pass.glsl. These two lists must not drift apart.
+  const DIM_STAR_LAYER = 0;
+  const MED_STAR_LAYER = 1;
+  const BRIGHT_STAR_LAYER = 2;
+  const NUMBER_OF_STAR_TIERS = 3;
+
+  //The array is sized to its largest member.
+  const STAR_DATA_WIDTH = 128;
+  const STAR_DATA_HEIGHT = 64;
+
+  const DIM_STAR_WIDTH = 128;
+  const DIM_STAR_HEIGHT = 64;
+  const MED_STAR_WIDTH = 32;
+  const MED_STAR_HEIGHT = 32;
+  const BRIGHT_STAR_WIDTH = 8;
+  const BRIGHT_STAR_HEIGHT = 8;
+
+  this.starDataRenderTarget = StarrySky.TextureArrayBuilder.build({
+    width: STAR_DATA_WIDTH,
+    height: STAR_DATA_HEIGHT,
+    layers: NUMBER_OF_STAR_TIERS,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    format: THREE.RGBAFormat,
+    //Matching the type the GPGPU path used to pick for us. These hold decoded galactic
+    //coordinates reaching +/-17000, so the precision here is load-bearing.
+    type: (/(iPad|iPhone|iPod)/g.test(navigator.userAgent)) ? THREE.HalfFloatType : THREE.FloatType,
+    colorSpace: THREE.LinearSRGBColorSpace,
+    generateMipmaps: false
+  });
+
+  //One material for all three tiers. renderLayer rewrites its resolution define per tier.
+  const starDataMaterial = StarrySky.TextureArrayBuilder.createMaterial(
     materials.starDataMap.fragmentShader,
-    this.dimStarMapTexture
+    JSON.parse(JSON.stringify(materials.starDataMap.uniforms))
   );
-  this.dimStarDataRenderer.setVariableDependencies(this.dimStarMapVar, []);
-  this.dimStarMapVar.material.uniforms = JSON.parse(JSON.stringify(materials.starDataMap.uniforms));
-  this.dimStarMapVar.format = THREE.RGBAFormat;
-  this.dimStarMapVar.colorSpace = THREE.LinearSRGBColorSpace;
-  this.dimStarMapVar.minFilter = THREE.NearestFilter;
-  this.dimStarMapVar.magFilter = THREE.NearestFilter;
-  this.dimStarMapVar.wrapS = THREE.ClampToEdgeWrapping;
-  this.dimStarMapVar.wrapT = THREE.ClampToEdgeWrapping;
 
-  //Check for any errors in initialization
-  let error1 = this.dimStarDataRenderer.init();
-  if(error1 !== null){
-    console.error(`Star map Renderer: ${error1}`);
-  }
+  let numberOfTiersBaked = 0;
+  const self = this;
 
-  this.medStarDataRenderer = new THREE.StarrySkyComputationRenderer(32, 32, renderer);
-  this.medStarMapTexture = this.medStarDataRenderer.createTexture();
-  this.medStarMapVar = this.medStarDataRenderer.addVariable('medStarMapTexture',
-    materials.starDataMap.fragmentShader,
-    this.medStarMapTexture
-  );
-  this.medStarDataRenderer.setVariableDependencies(this.medStarMapVar, []);
-  this.medStarMapVar.material.uniforms = JSON.parse(JSON.stringify(materials.starDataMap.uniforms));
-  this.medStarMapVar.format = THREE.RGBAFormat;
-  this.medStarMapVar.colorSpace = THREE.LinearSRGBColorSpace;
-  this.medStarMapVar.minFilter = THREE.NearestFilter;
-  this.medStarMapVar.magFilter = THREE.NearestFilter;
-  this.medStarMapVar.wrapS = THREE.ClampToEdgeWrapping;
-  this.medStarMapVar.wrapT = THREE.ClampToEdgeWrapping;
+  const bakeStarTier = function(layerIndex, width, height, rImg, gImg, bImg, aImg){
+    starDataMaterial.uniforms.textureRChannel.value = rImg;
+    starDataMaterial.uniforms.textureGChannel.value = gImg;
+    starDataMaterial.uniforms.textureBChannel.value = bImg;
+    starDataMaterial.uniforms.textureAChannel.value = aImg;
 
-  //Check for any errors in initialization
-  let error2 = this.medStarDataRenderer.init();
-  if(error2 !== null){
-    console.error(`Star map Renderer: ${error2}`);
-  }
+    StarrySky.TextureArrayBuilder.renderLayer(renderer, self.starDataRenderTarget, layerIndex, starDataMaterial, width, height);
 
-  this.brightStarDataRenderer = new THREE.StarrySkyComputationRenderer(8, 8, renderer);
-  this.brightStarMapTexture = this.brightStarDataRenderer.createTexture();
-  this.brightStarMapVar = this.brightStarDataRenderer.addVariable('brightStarMapTexture',
-    materials.starDataMap.fragmentShader,
-    this.brightStarMapTexture
-  );
-  this.brightStarDataRenderer.setVariableDependencies(this.brightStarMapVar, []);
-  this.brightStarMapVar.material.uniforms = JSON.parse(JSON.stringify(materials.starDataMap.uniforms));
-  this.brightStarMapVar.format = THREE.RGBAFormat;
-  this.brightStarMapVar.colorSpace = THREE.LinearSRGBColorSpace;
-  this.brightStarMapVar.minFilter = THREE.NearestFilter;
-  this.brightStarMapVar.magFilter = THREE.NearestFilter;
-  this.brightStarMapVar.wrapS = THREE.ClampToEdgeWrapping;
-  this.brightStarMapVar.wrapT = THREE.ClampToEdgeWrapping;
+    starDataMaterial.uniforms.textureRChannel.value = null;
+    starDataMaterial.uniforms.textureGChannel.value = null;
+    starDataMaterial.uniforms.textureBChannel.value = null;
+    starDataMaterial.uniforms.textureAChannel.value = null;
 
-  //Check for any errors in initialization
-  let error3 = this.brightStarDataRenderer.init();
-  if(error3 !== null){
-    console.error(`Star map Renderer: ${error3}`);
-  }
+    numberOfTiersBaked += 1;
+    if(numberOfTiersBaked === NUMBER_OF_STAR_TIERS){
+      self.starDataArray = StarrySky.TextureArrayBuilder.finalize(renderer, self.starDataRenderTarget);
+    }
 
-  let self = this;
+    return self.starDataArray;
+  };
+
   this.dimStarMapPass = function(rImg, gImg, bImg, aImg){
-    self.dimStarMapVar.material.uniforms.textureRChannel.value = rImg;
-    self.dimStarMapVar.material.uniforms.textureGChannel.value = gImg;
-    self.dimStarMapVar.material.uniforms.textureBChannel.value = bImg;
-    self.dimStarMapVar.material.uniforms.textureAChannel.value = aImg;
-
-    self.dimStarDataRenderer.compute();
-    self.dimStarDataMap = self.dimStarDataRenderer.getCurrentRenderTarget(self.dimStarMapVar).texture;
-    return self.dimStarDataMap;
+    return bakeStarTier(DIM_STAR_LAYER, DIM_STAR_WIDTH, DIM_STAR_HEIGHT, rImg, gImg, bImg, aImg);
   };
 
   this.medStarMapPass = function(rImg, gImg, bImg, aImg){
-    self.medStarMapVar.material.uniforms.textureRChannel.value = rImg;
-    self.medStarMapVar.material.uniforms.textureGChannel.value = gImg;
-    self.medStarMapVar.material.uniforms.textureBChannel.value = bImg;
-    self.medStarMapVar.material.uniforms.textureAChannel.value = aImg;
-
-    self.medStarDataRenderer.compute();
-    self.medStarDataMap = self.medStarDataRenderer.getCurrentRenderTarget(self.medStarMapVar).texture;
-    return self.medStarDataMap;
+    return bakeStarTier(MED_STAR_LAYER, MED_STAR_WIDTH, MED_STAR_HEIGHT, rImg, gImg, bImg, aImg);
   };
 
   this.brightStarMapPass = function(rImg, gImg, bImg, aImg){
-    self.brightStarMapVar.material.uniforms.textureRChannel.value = rImg;
-    self.brightStarMapVar.material.uniforms.textureGChannel.value = gImg;
-    self.brightStarMapVar.material.uniforms.textureBChannel.value = bImg;
-    self.brightStarMapVar.material.uniforms.textureAChannel.value = aImg;
-
-    self.brightStarDataRenderer.compute();
-    self.brightStarDataMap = self.brightStarDataRenderer.getCurrentRenderTarget(self.brightStarMapVar).texture;
-    return self.brightStarDataMap;
+    return bakeStarTier(BRIGHT_STAR_LAYER, BRIGHT_STAR_WIDTH, BRIGHT_STAR_HEIGHT, rImg, gImg, bImg, aImg);
   };
 };
 
+//Bakes the tileable noise the clouds are built from, once, on the GPU:
+//  baseNoise    128^3 RGBA8  Perlin-Worley + three Worley fBms -- the cloud mass
+//  detailNoise   32^3 RGBA8  three Worley fBms -- erodes the edges
+//  weatherMap   512^2 RGBA8  where clouds are, what species, and the cirrus streaks
+//See cloud-noise.glsl for the channel layout and cloud-density.glsl for how they are
+//combined.
+//
+//Every layer is rendered straight into its render target, the same way the texture
+//array builder fills its arrays. The old baker read a 2048x1024 float slice sheet
+//back to the CPU and reshuffled it into a Data3DTexture, which stalled the pipeline
+//and cost 32MB of RGBA32F for data that is perfectly happy at 8 bits.
 StarrySky.LUTlibraries.CloudLUTLibrary = function(data, renderer, scene){
-  //Enable the OES_texture_float_linear extension
-  if(!renderer.capabilities.isWebGL2 && !renderer.extensions.get("OES_texture_float_linear")){
-    console.error("No linear interpolation of OES textures allowed.");
-    return false;
-  }
+  const BASE_NOISE_SIZE = 128;
+  const DETAIL_NOISE_SIZE = 32;
+  const WEATHER_MAP_SIZE = 512;
 
-  //Enable 32 bit float textures
-  if(!renderer.capabilities.isWebGL2 && !renderer.extensions.get("WEBGL_color_buffer_float")){
-    console.error("No float WEBGL color buffers allowed.");
-    return false;
-  }
-  const materials = StarrySky.Materials.Clouds;
+  const builder = StarrySky.TextureArrayBuilder;
+  const noiseTemplate = StarrySky.Materials.Clouds.cloudNoiseMaterial;
+  const material = builder.createMaterial(noiseTemplate.fragmentShader, noiseTemplate.uniforms());
 
-  const CLOUD_RENDER_TEXTURE_SIZE = 128;
-  const OUTPUT_RENDER_TEXTURE_WIDTH = 2048;
-  const OUTPUT_RENDER_TEXTURE_HEIGHT = 1024;
-  const cloudTextureRenderer = new THREE.StarrySkyComputationRenderer(OUTPUT_RENDER_TEXTURE_WIDTH, OUTPUT_RENDER_TEXTURE_HEIGHT, renderer);
+  //No mipmaps. The base noise tiles every few kilometres, so it is never minified
+  //inside the cloud cutoff, and the detail noise is faded out with distance in the
+  //density function before it would alias.
+  const createVolume = function(size){
+    const target = new THREE.WebGL3DRenderTarget(size, size, size, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.RepeatWrapping,
+      wrapT: THREE.RepeatWrapping,
+      generateMipmaps: false,
+      depthBuffer: false,
+      stencilBuffer: false
+    });
+    target.texture.wrapS = THREE.RepeatWrapping;
+    target.texture.wrapT = THREE.RepeatWrapping;
+    target.texture.wrapR = THREE.RepeatWrapping;
+    target.texture.generateMipmaps = false;
+    target.texture.colorSpace = THREE.NoColorSpace;
+    return target;
+  };
 
-  const BYTES_PER_32_BIT_FLOAT = 4;
-  const cloud3DNoiseRenderTargetBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * CLOUD_RENDER_TEXTURE_SIZE * CLOUD_RENDER_TEXTURE_SIZE * CLOUD_RENDER_TEXTURE_SIZE * 4);
-  const cloud3DNoiseRenderTargetBufferFloat32Array = new Float32Array(cloud3DNoiseRenderTargetBuffer);
-  const cloud3DNoiseRenderTargetBufferSlice = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * OUTPUT_RENDER_TEXTURE_WIDTH * OUTPUT_RENDER_TEXTURE_HEIGHT * 4);
-  const cloud3DNoiseRenderTargetBufferFloat32ArraySlice = new Float32Array(cloud3DNoiseRenderTargetBufferSlice);
-
-  const cloudNoiseSliceTexture = cloudTextureRenderer.createTexture();
-  const cloudNoiseSliceVar = cloudTextureRenderer.addVariable('cloudNoise',
-    materials.cloudNoiseMaterial.fragmentShader,
-    cloudNoiseSliceTexture
-  );
-  cloudTextureRenderer.setVariableDependencies(cloudNoiseSliceVar, []);
-  cloudNoiseSliceVar.material.uniforms = JSON.parse(JSON.stringify(materials.cloudNoiseMaterial.uniforms));
-  cloudNoiseSliceVar.type = THREE.FloatType;
-  cloudNoiseSliceVar.format = THREE.RGBAFormat;
-  cloudNoiseSliceVar.minFilter = THREE.NearestFilter;
-  cloudNoiseSliceVar.magFilter = THREE.NearestFilter;
-  cloudNoiseSliceVar.wrapS = THREE.ClampToEdgeWrapping;
-  cloudNoiseSliceVar.wrapT = THREE.ClampToEdgeWrapping;
-  cloudNoiseSliceVar.colorSpace = THREE.LinearSRGBColorSpace;
-
-  let error1 = cloudTextureRenderer.init();
-  if(error1 !== null){
-    console.error(`Cloud Texture Renderer: ${error1}`);
-  }
-
-  //Read data one slice at a time into the 3D texture array buffer
-  const inverseCloudRenderTextureSize = 1.0 / CLOUD_RENDER_TEXTURE_SIZE;
-  const NUM_DATA_POINTS_IN_SLICE = CLOUD_RENDER_TEXTURE_SIZE * CLOUD_RENDER_TEXTURE_SIZE * 4;
-  cloudTextureRenderer.compute();
-  const renderTarget = cloudTextureRenderer.getCurrentRenderTarget(cloudNoiseSliceVar);
-  renderer.readRenderTargetPixels(renderTarget, 0, 0, OUTPUT_RENDER_TEXTURE_WIDTH, OUTPUT_RENDER_TEXTURE_HEIGHT, cloud3DNoiseRenderTargetBufferFloat32ArraySlice);
-  for(let i = 0; i < OUTPUT_RENDER_TEXTURE_HEIGHT; ++i){
-    for(let j = 0; j < OUTPUT_RENDER_TEXTURE_WIDTH; ++j){
-      for(let k = 0; k < 4; ++k){
-        //Convert this 2D pixel coordinate into a position from our render target read
-        const xIndex = Math.floor(j / 128.0);
-      	const yIndex = Math.floor(i / 128.0);
-      	const z = (xIndex + yIndex * 16);
-      	const x = (j - xIndex * 128);
-      	const y = (i - yIndex * 128);
-
-        //Convert this 2D pixel coordinate into its' appropriate read position in the 3D texture render buffer
-        const inputLocation = (i * OUTPUT_RENDER_TEXTURE_WIDTH + j) * 4 + k;
-        const outputLocation = (x + y * 128 + z * 128 * 128) * 4 + k;
-
-        cloud3DNoiseRenderTargetBufferFloat32Array[outputLocation] = cloud3DNoiseRenderTargetBufferFloat32ArraySlice[inputLocation];
-      }
+  const bakeVolume = function(size, mode){
+    const target = createVolume(size);
+    material.uniforms.noiseMode.value = mode;
+    material.uniforms.depth.value = size;
+    for(let z = 0; z < size; ++z){
+      material.uniforms.slice.value = z;
+      builder.renderLayer(renderer, target, z, material);
     }
-  }
+    return target;
+  };
 
-  //Delete the shader
-  for(let renderTarget of cloudNoiseSliceVar.renderTargets){
-    renderTarget.dispose();
-  }
-  cloudNoiseSliceVar.material.dispose();
+  const bakeStart = performance.now();
+  this.baseNoiseTarget = bakeVolume(BASE_NOISE_SIZE, 0);
+  this.detailNoiseTarget = bakeVolume(DETAIL_NOISE_SIZE, 1);
 
-  //Turn this array into a 3D texture
-  this.repeating3DCloudNoiseTextures = new THREE.Data3DTexture(cloud3DNoiseRenderTargetBufferFloat32Array, CLOUD_RENDER_TEXTURE_SIZE, CLOUD_RENDER_TEXTURE_SIZE, CLOUD_RENDER_TEXTURE_SIZE);
-  this.repeating3DCloudNoiseTextures.type = THREE.FloatType;
-  this.repeating3DCloudNoiseTextures.format = THREE.RGBAFormat;
-  this.repeating3DCloudNoiseTextures.minFilter = THREE.LinearFilter;
-  this.repeating3DCloudNoiseTextures.magFilter = THREE.LinearFilter;
-  this.repeating3DCloudNoiseTextures.wrapS = THREE.RepeatWrapping;
-  this.repeating3DCloudNoiseTextures.wrapT = THREE.RepeatWrapping;
-  this.repeating3DCloudNoiseTextures.wrapR = THREE.RepeatWrapping;
-  this.repeating3DCloudNoiseTextures.colorSpace = THREE.LinearSRGBColorSpace;
-  this.repeating3DCloudNoiseTextures.needsUpdate = true;
+  this.weatherMapTarget = new THREE.WebGLRenderTarget(WEATHER_MAP_SIZE, WEATHER_MAP_SIZE, {
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    generateMipmaps: false,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  this.weatherMapTarget.texture.colorSpace = THREE.NoColorSpace;
+  material.uniforms.noiseMode.value = 2;
+  material.uniforms.depth.value = 1.0;
+  material.uniforms.slice.value = 0.0;
+  builder.renderLayer(renderer, this.weatherMapTarget, 0, material);
+
+  material.dispose();
+
+  this.baseNoise = this.baseNoiseTarget.texture;
+  this.detailNoise = this.detailNoiseTarget.texture;
+  this.weatherMap = this.weatherMapTarget.texture;
+
+  //The GPU work is queued, not finished, so this is a lower bound -- but it is the
+  //number that shows up as a hitch on the main thread.
+  console.log(`Cloud noise baked in ${(performance.now() - bakeStart).toFixed(1)}ms`);
 }
 
 StarrySky.Renderers.FogRenderer = function(skyDirector){
@@ -7051,23 +10977,1453 @@ StarrySky.Renderers.FogRenderer = function(skyDirector){
   }
 }
 
+//Marches the clouds once per frame into a map of the upper hemisphere, indexed by
+//direction, and publishes it as this.cloudMap. The sky dome, the sun pass and the
+//moon pass all sample that one map instead of each running their own ray marcher,
+//and because the map does not depend on where the camera is looking, both eyes in
+//VR share it and turning the head needs no reprojection.
+//
+//Two passes per frame:
+//  march   -- half resolution, each texel jittered by a sub texel Halton offset and
+//             a blue noise start offset that walks in time (cloud-march.glsl).
+//  resolve -- full resolution temporal upsample: the new march frame is blended
+//             into the reprojected history, clipped to the local neighbourhood so
+//             nothing ghosts (cloud-resolve.glsl). Ping-pongs between two targets.
+StarrySky.Renderers.CloudRenderer = function(skyDirector){
+  const renderer = skyDirector.renderer;
+  const assetManager = skyDirector.assetManager;
+  const atmosphereLUTLibrary = skyDirector.atmosphereLUTLibrary;
+  const atmosphericParameters = assetManager.data.skyAtmosphericParameters;
+  const cloudParams = assetManager.data.skyCloud;
+  const skyState = skyDirector.skyState;
+  const materials = StarrySky.Materials.Clouds;
+
+  //Weight of the new frame where the march put a sample right on a map texel. The
+  //resolve scales it by how much sample weight actually landed nearby
+  //(CLOUD_TAA_SAMPLE_SHARPNESS in cloud-resolve.glsl), so averaged over the jitter
+  //pattern a texel takes about a third of this per frame -- ~0.05, a window of
+  //about 20 frames, a third of a second at 60fps. The ray march is noisy right at
+  //cloud edges, and at 0.25 (a ~0.18s window) edges visibly boiled in and out. The
+  //variance clip still snaps the history to real lighting changes, so a longer
+  //window costs little lag.
+  const CLOUD_TAA_BLEND = 0.30;
+
+  //A gap longer than this between frames (a backgrounded tab, a debugger pause)
+  //means the history no longer describes the sky, so it is thrown away.
+  const CLOUD_HISTORY_MAX_GAP_MS = 1000.0;
+
+  //The wind carries the clouds by a smoothed frame step, not by the wall clock. A frame
+  //time that straddles the display's refresh lands frames at one and two refreshes at
+  //random, so on the wall clock the clouds lurched by one step or two -- and the history,
+  //lagging behind each lurch, smeared it into a jiggle. Nobody can tell the clouds drift
+  //a few percent slow or fast; everybody can tell when they judder. Weight of the latest
+  //frame in the running mean: about a third of a second to follow a real change of pace.
+  const CLOUD_TIME_SMOOTHING = 0.05;
+
+  //Sub texel jitter sequence, Halton bases 2 and 3, centred on zero.
+  const HALTON_LENGTH = 16;
+  const halton = function(index, base){
+    let result = 0.0;
+    let fraction = 1.0 / base;
+    let i = index;
+    while(i > 0){
+      result += (i % base) * fraction;
+      i = Math.floor(i / base);
+      fraction /= base;
+    }
+    return result;
+  };
+  const jitterSequence = [];
+  for(let i = 1; i <= HALTON_LENGTH; ++i){
+    jitterSequence.push(new THREE.Vector2(halton(i, 2) - 0.5, halton(i, 3) - 0.5));
+  }
+
+  //Every cloud texture repeats, so the offset into them can wrap without a seam as
+  //long as the wrap is a whole number of every tile. Must be a common multiple of
+  //CLOUD_SHAPE_TILE (5km) and CLOUD_WEATHER_TILE (60km), each times any value the
+  //quantized cloudShapeScale can take (6 / n), and CLOUD_DETAIL_TILE (200m), in
+  //cloud-density.glsl. 360km in single precision still resolves to a few centimetres. Wrapping here, in doubles,
+  //keeps the float offset on the GPU small -- the wind alone runs to thousands of
+  //kilometres over a <sky-cloud-start-seed>.
+  const CLOUD_NOISE_WRAP = 360000.0;
+  const wrapNoiseOffset = function(x){
+    return x - CLOUD_NOISE_WRAP * Math.floor(x / CLOUD_NOISE_WRAP);
+  };
+
+  //Clouds are measured from the observer; the planet centre sits this far below.
+  //<sky-camera-height> is in kilometres.
+  const observerRadius = (atmosphericParameters.radiusOfEarth + atmosphericParameters.cameraHeight) * 1000.0;
+
+  //Halfway up the tag species, which is where most of the visible cloud is, for the
+  //temporal reprojection. The bases (as fractions of the start height, the
+  //condensation level) and depths must match CLOUD_STRATUS ... CLOUD_CUMULONIMBUS in
+  //cloud-density.glsl.
+  const SPECIES_BASE_FRACTIONS = [0.4, 0.8, 1.0, 1.0, 1.0];
+  const SPECIES_DEPTHS = [400.0, 700.0, 1500.0, 5000.0, 10000.0];
+  //The mid deck's depths, altocumulus and altostratus: MID_CLOUD_DEPTH in cloud-density.glsl.
+  const MID_CLOUD_DEPTHS = [250.0, 1500.0];
+  const cloudSpeciesMidHeight = function(type){
+    const s = Math.min(Math.max(type, 0.0), 1.0) * 4.0;
+    const i = Math.min(Math.floor(s), 3);
+    const f = s - i;
+    const base = cloudParams.startHeight * (SPECIES_BASE_FRACTIONS[i] + f * (SPECIES_BASE_FRACTIONS[i + 1] - SPECIES_BASE_FRACTIONS[i]));
+    const top = Math.min(base + SPECIES_DEPTHS[i] + f * (SPECIES_DEPTHS[i + 1] - SPECIES_DEPTHS[i]), cloudParams.endHeight);
+    return 0.5 * (base + Math.max(top, base));
+  };
+
+  //Checkerboard march: each frame marches half of the march map's texels, alternating,
+  //and the resolve fills in the rest from the neighbours and the history. Lighting is
+  //nearly all of the cloud cost, so this about halves it, for an effective history
+  //twice as long. The parity walks against the jitter: plain alternation, with an
+  //even jitter sequence, would pair each jitter offset with the same half forever,
+  //and some sample positions would never be visited.
+  const CLOUD_CHECKERBOARD = true;
+  const checkerboardParity = function(frame){
+    return (frame ^ Math.floor(frame / HALTON_LENGTH)) & 1;
+  };
+
+  const RESOLVE_SIZE = skyDirector.cloudMapSize;
+  const MARCH_SIZE = RESOLVE_SIZE / 2;
+  const createTarget = function(size, count = 1){
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      count: count,
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      generateMipmaps: false,
+      depthBuffer: false,
+      stencilBuffer: false
+    });
+    target.textures.forEach(function(texture){
+      texture.colorSpace = THREE.NoColorSpace;
+    });
+    return target;
+  };
+  //The march writes two maps: the clouds, and how far away they are, for the resolve
+  //to reproject by. Nearest filtering on the depth: blending a cloud's depth with the
+  //0 of the clear sky beside it would put its edge anywhere in between.
+  const marchTarget = createTarget(MARCH_SIZE, 2);
+  if(CLOUD_CHECKERBOARD){
+    marchTarget.setSize(MARCH_SIZE / 2, MARCH_SIZE);
+  }
+  marchTarget.textures[1].minFilter = THREE.NearestFilter;
+  marchTarget.textures[1].magFilter = THREE.NearestFilter;
+
+  //Amortized march (cloudAmortizeSide in cloud-march.glsl): the march map persists, so it is
+  //full size and ping-pongs between two targets, the one being written never bound as a
+  //texture. `side` is the on-screen block (1 / side^2 of those texels marched a frame) and
+  //`offscreenSide` the block for directions out of view; set `cloudRenderer.amortize = null`
+  //for the plain checkerboard. Live: the targets are made the first time they are used.
+  //Changing what the clouds ARE (coverage, species) or jumping the clock should call
+  //invalidateHistory(), which marches every texel on the next frame.
+  this.amortize = {side: 4, offscreenSide: 8, marginDegrees: 15.0};
+  let amortizeTargets = null;
+  let amortizeIndex = 0;
+  let amortizeReset = true;
+  this.invalidateHistory = function(){ amortizeReset = true; };
+  const getAmortizeTargets = function(){
+    if(!amortizeTargets){
+      amortizeTargets = [createTarget(MARCH_SIZE, 2), createTarget(MARCH_SIZE, 2)];
+      amortizeTargets.forEach(function(target){
+        target.textures[1].minFilter = THREE.NearestFilter;
+        target.textures[1].magFilter = THREE.NearestFilter;
+      });
+    }
+    return amortizeTargets;
+  };
+  let packedTarget = null;
+  const getPackedTarget = function(side){
+    const size = MARCH_SIZE / side;
+    if(!packedTarget || packedTarget.width !== size){
+      if(packedTarget){
+        packedTarget.dispose();
+      }
+      packedTarget = createTarget(size, 2);
+      packedTarget.textures[1].minFilter = THREE.NearestFilter;
+      packedTarget.textures[1].magFilter = THREE.NearestFilter;
+    }
+    return packedTarget;
+  };
+  //Where in its block the texel of rank r sits, the inverse of an ordered dither (Bayer)
+  //matrix: the rank's most significant base 4 digit is the position's lowest bit, so
+  //consecutive frames march texels as far apart in the block as they can be.
+  const bayerOffset = function(rank, side, out){
+    const bits = Math.round(Math.log2(side));
+    let x = 0;
+    let y = 0;
+    for(let i = 0; i < bits; ++i){
+      const digit = (rank >> (2 * (bits - 1 - i))) & 3;
+      const yb = digit & 1;
+      const xb = ((digit >> 1) ^ yb) & 1;
+      x |= xb << i;
+      y |= yb << i;
+    }
+    out[0] = x;
+    out[1] = y;
+    return out;
+  };
+  const viewForward = new THREE.Vector3();
+  const noJitter = new THREE.Vector2(0.0, 0.0);
+  //Sky light for the clouds and the ground under them (cloudMeanSkyRadiance in
+  //cloud-march.glsl): three texels, the mean radiance of the clear sky, of the sky
+  //with the mid deck, and of everything; and the small map of the mid deck alone that
+  //the second is taken from.
+  //Full float where the GPU can render to it, so the CPU can read it back (skyLightTint
+  //below): half float is only readable where the driver happens to say so.
+  const ambientReadable = renderer.extensions.has('EXT_color_buffer_float');
+  const ambientTarget = createTarget(1);
+  ambientTarget.setSize(3, 1);
+  if(ambientReadable){
+    ambientTarget.texture.type = THREE.FloatType;
+  }
+  ambientTarget.texture.minFilter = THREE.NearestFilter;
+  ambientTarget.texture.magFilter = THREE.NearestFilter;
+
+  //The colour the clouds give the sky light under them, for whatever lights the world
+  //from the CLEAR sky tables (the hemisphere lights in LightingManager, a-faraway-land's
+  //photometry): the mean of everything (texel 2) over the mean of the clear sky (texel 0),
+  //per channel. Grey under an overcast, near 1 under fair weather cumulus, brighter than 1
+  //beside sunlit cloud. Read back a few times a second without stalling where three
+  //can (readRenderTargetPixelsAsync), and eased in, since the readback lags a frame or two.
+  //
+  //Eased EVERY FRAME towards the last readback, not once per readback. Through a fast
+  //sunset the ratio moves several percent between readbacks, and stepping it there made
+  //a staircase at 7.5 Hz in every light that carries the tint -- which a reader sampling
+  //at its own rate (a-faraway-land rescales its captured sky at 4 Hz) saw as an uneven
+  //pulse. The weight is per frame: about two thirds of the way in the eight frames
+  //between readbacks.
+  const SKY_LIGHT_TINT_INTERVAL = 8;
+  const SKY_LIGHT_TINT_EASING = 0.12;
+  const SKY_LIGHT_TINT_RANGE = [0.02, 4.0];
+  //Keeps the ratio at 1 in a truly dark sky, where both means are noise.
+  const SKY_LIGHT_TINT_FLOOR = 1e-6;
+  this.skyLightTint = new THREE.Vector3(1.0, 1.0, 1.0);
+  this.skyLightTintLive = false;
+  const skyLightTintTarget = new THREE.Vector3(1.0, 1.0, 1.0);
+  const ambientReadback = new Float32Array(12);
+  let ambientReadPending = false;
+  let ambientPBO = null;
+  const applyAmbientReadback = function(){
+    const tint = [0.0, 0.0, 0.0];
+    for(let c = 0; c < 3; ++c){
+      const clear = ambientReadback[c];
+      const cloudy = ambientReadback[8 + c];
+      if(!isFinite(clear) || !isFinite(cloudy)){
+        return;
+      }
+      const ratio = (Math.max(cloudy, 0.0) + SKY_LIGHT_TINT_FLOOR) / (Math.max(clear, 0.0) + SKY_LIGHT_TINT_FLOOR);
+      tint[c] = Math.min(Math.max(ratio, SKY_LIGHT_TINT_RANGE[0]), SKY_LIGHT_TINT_RANGE[1]);
+    }
+    skyLightTintTarget.set(tint[0], tint[1], tint[2]);
+    if(!self.skyLightTintLive){
+      self.skyLightTint.copy(skyLightTintTarget);
+      self.skyLightTintLive = true;
+    }
+  };
+  const readSkyLightTint = function(){
+    if(!ambientReadable || ambientReadPending){
+      return;
+    }
+    //Raw PBO + fence first. three's readRenderTargetPixelsAsync is only async AFTER it has
+    //asked gl.getParameter(IMPLEMENTATION_COLOR_READ_TYPE) about a float target, and that
+    //query is a synchronous round trip to the GPU process that waits out every queued pass:
+    //measured at 21% of the main thread, a 100-250 ms frame every 8th frame at 4K.
+    const gl = renderer.getContext();
+    if(gl.fenceSync){
+      ambientReadPending = true;
+      if(!ambientPBO){
+        ambientPBO = gl.createBuffer();
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ambientPBO);
+        gl.bufferData(gl.PIXEL_PACK_BUFFER, ambientReadback.byteLength, gl.STREAM_READ);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      }
+      const prevTarget = renderer.getRenderTarget();
+      renderer.setRenderTarget(ambientTarget);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ambientPBO);
+      gl.readPixels(0, 0, 3, 1, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      renderer.setRenderTarget(prevTarget);
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = function(){
+        const status = gl.clientWaitSync(sync, 0, 0);
+        if(status === gl.TIMEOUT_EXPIRED){
+          setTimeout(poll, 4);
+          return;
+        }
+        gl.deleteSync(sync);
+        if(status !== gl.WAIT_FAILED){
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ambientPBO);
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, ambientReadback);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          applyAmbientReadback();
+        }
+        ambientReadPending = false;
+      };
+      poll();
+    }
+    else if(renderer.readRenderTargetPixelsAsync){
+      ambientReadPending = true;
+      renderer.readRenderTargetPixelsAsync(ambientTarget, 0, 0, 3, 1, ambientReadback).then(applyAmbientReadback, function(){}).then(function(){
+        ambientReadPending = false;
+      });
+    }
+    else{
+      renderer.readRenderTargetPixels(ambientTarget, 0, 0, 3, 1, ambientReadback);
+      applyAmbientReadback();
+    }
+  };
+  const midSkyTarget = createTarget(32);
+  const resolveTargets = [createTarget(RESOLVE_SIZE), createTarget(RESOLVE_SIZE)];
+  let writeIndex = 0;
+
+  //The map every sky pass samples. Starts as an untouched target, which WebGL
+  //zero fills -- no clouds -- until the first frame has been marched.
+  this.cloudMap = resolveTargets[1].texture;
+
+  //Three builds of the march, sharing one set of uniforms: sun only, moon only, and
+  //both for twilight (CLOUD_SUN_LIGHT / CLOUD_MOON_LIGHT in cloud-march.glsl). Carrying
+  //the moon's lighting through the day cost a quarter of the frame even while it was
+  //skipped. All three are compiled on the first tick, so switching never stalls.
+  const marchUniforms = materials.cloudMarch.uniforms();
+  const marchFragmentShader = materials.cloudMarch.fragmentShader(atmosphereLUTLibrary.atmosphereFunctionsString);
+  const createMarchMaterial = function(defines){
+    return new THREE.ShaderMaterial({
+      uniforms: marchUniforms,
+      defines: defines,
+      vertexShader: materials.cloudMarch.vertexShader,
+      fragmentShader: marchFragmentShader,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+      toneMapped: false
+    });
+  };
+  const marchMaterials = {
+    sun: createMarchMaterial({CLOUD_SUN_LIGHT: ''}),
+    moon: createMarchMaterial({CLOUD_MOON_LIGHT: ''}),
+    both: createMarchMaterial({CLOUD_SUN_LIGHT: '', CLOUD_MOON_LIGHT: ''})
+  };
+  let marchMaterial = marchMaterials.both;
+  //A light reaches the clouds while its height plus the horizon dip of the highest deck
+  //is above -0.1 (sunCloudFade and moonCloudFade in cloud-march.glsl); the dip is under 0.06 even for a
+  //deck 7km up.
+  const LIGHT_REACHES_CLOUDS_Y = -0.16;
+  //With the sun above the horizon a cloud gets thousands of lux from it at the very least,
+  //and a full moon gives a third of one: a millionth, invisible under any exposure that
+  //shows the day. Marching the moon's light anyway was half the cloud pass on an afternoon
+  //with the moon up -- measured 17 ms of 35 at 4K, since every lit step runs a light march
+  //per light. Twilight keeps both, the only time the moon can matter beside the sun.
+  const SUN_OUTSHINES_MOON_Y = 0.0;
+  const selectMarchMaterial = function(){
+    const sunLights = skyState.sun.position.y > LIGHT_REACHES_CLOUDS_Y;
+    const moonLights = skyState.moon.position.y > LIGHT_REACHES_CLOUDS_Y &&
+                       skyState.sun.position.y <= SUN_OUTSHINES_MOON_Y;
+    if(sunLights && moonLights){
+      return marchMaterials.both;
+    }
+    return moonLights ? marchMaterials.moon : marchMaterials.sun;
+  };
+  marchUniforms.mieInscatteringSum.value = atmosphereLUTLibrary.mieScatteringSum;
+  marchUniforms.rayleighInscatteringSum.value = atmosphereLUTLibrary.rayleighScatteringSum;
+  marchUniforms.transmittance.value = atmosphereLUTLibrary.transmittance;
+  const cloudLUTLibrary = skyDirector.cloudLUTLibrary;
+  marchUniforms.cloudBaseNoise.value = cloudLUTLibrary.baseNoise;
+  marchUniforms.cloudDetailNoise.value = cloudLUTLibrary.detailNoise;
+  marchUniforms.cloudWeatherMap.value = cloudLUTLibrary.weatherMap;
+  marchUniforms.cloudObserverRadius.value = observerRadius;
+  marchUniforms.cloudCoverage.value = cloudParams.coverage;
+  marchUniforms.cloudType.value = cloudParams.type;
+  marchUniforms.cloudStartHeight.value = cloudParams.startHeight;
+  marchUniforms.cloudEndHeight.value = cloudParams.endHeight;
+  marchUniforms.numberOfCloudMarchSteps.value = cloudParams.numberOfRayMarchSteps + 0.0;
+  marchUniforms.cloudFadeOutStartPercent.value = cloudParams.fadeOutStartPercent;
+  marchUniforms.cloudFadeInEndPercent.value = cloudParams.fadeInEndPercent;
+  marchUniforms.cloudCutoffDistance.value = cloudParams.cutoffDistance;
+  marchUniforms.midCloudCoverage.value = cloudParams.midCoverage;
+  marchUniforms.midCloudType.value = cloudParams.midType;
+  marchUniforms.midCloudHeight.value = cloudParams.midHeight;
+  //The ground the clouds bounce light off is the ground the scene says it has, in the
+  //same linear form LightingManager lights the scene with.
+  const groundColor = assetManager.data.skyLighting.groundColor;
+  marchUniforms.cloudGroundAlbedo.value.set(
+    Math.pow(groundColor.red / 255.0, 2.2),
+    Math.pow(groundColor.green / 255.0, 2.2),
+    Math.pow(groundColor.blue / 255.0, 2.2)
+  );
+  //The wind in the noise frame (see cloudNoiseOffset in tick), for the mid deck's
+  //rows, which line up across it. Straight along x when there is no wind.
+  if(cloudParams.velocity.lengthSq() > 0.0){
+    marchUniforms.cloudWindDirection.value.set(cloudParams.velocity.x, cloudParams.velocity.y).normalize();
+  }
+  marchUniforms.cloudMarchTexelSize.value.set(1.0 / MARCH_SIZE, 1.0 / MARCH_SIZE);
+
+  //The mid deck's shadow on the clouds beneath it (cloud-shadow-map.glsl), baked each
+  //frame into a map of the ground around the observer, and mipmapped so the march can
+  //blur it by how far below the deck each sample is. Past the edge of the map, the
+  //march falls back to the deck's mean.
+  //
+  //A low cloud looks up its light to where that light crosses the deck, which is its
+  //drop below the deck over the light's elevation away: 40km and more at sunset, off
+  //the edge of a fixed map. So the map spans that reach for the lowest cloud, from
+  //64km (83m texels, finer than the 375m altocumulus cells) with a high light, to
+  //240km at the horizon, where a grazing beam averages over many cells anyway.
+  const CLOUD_SHADOW_MAP_SIZE = 768;
+  const CLOUD_SHADOW_MAP_MIN_EXTENT = 64000.0;
+  const CLOUD_SHADOW_MAP_MAX_EXTENT = 240000.0;
+  const shadowMapDeckMiddle = cloudParams.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + cloudParams.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]));
+  const shadowMapExtent = function(){
+    //The lower of the lights that are up; the map serves both.
+    let lightY = 1.0;
+    if(skyState.sun.position.y > -0.1){
+      lightY = Math.min(lightY, skyState.sun.position.y);
+    }
+    if(skyState.moon.position.y > -0.1){
+      lightY = Math.min(lightY, skyState.moon.position.y);
+    }
+    const reach = 2.2 * shadowMapDeckMiddle / Math.max(lightY, 0.05);
+    return Math.min(Math.max(reach, CLOUD_SHADOW_MAP_MIN_EXTENT), CLOUD_SHADOW_MAP_MAX_EXTENT);
+  };
+  const shadowMapTarget = new THREE.WebGLRenderTarget(CLOUD_SHADOW_MAP_SIZE, CLOUD_SHADOW_MAP_SIZE, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    generateMipmaps: true,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  shadowMapTarget.texture.colorSpace = THREE.NoColorSpace;
+  const shadowMapMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.cloudShadowMap.uniforms(),
+    vertexShader: materials.cloudShadowMap.vertexShader,
+    fragmentShader: materials.cloudShadowMap.fragmentShader(),
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const shadowMapUniforms = shadowMapMaterial.uniforms;
+  //The same uniform objects as the march, so the shadows always belong to the clouds
+  //being drawn, wind and all.
+  ['cloudBaseNoise', 'cloudDetailNoise', 'cloudWeatherMap', 'cloudCoverage', 'cloudType',
+  'cloudStartHeight', 'cloudEndHeight', 'cloudFadeInEndPercent', 'cloudFadeOutStartPercent',
+  'cloudCutoffDistance', 'cloudObserverRadius', 'cloudNoiseOffset', 'cloudWindDirection',
+  'midCloudCoverage', 'midCloudType', 'midCloudHeight'].forEach(function(name){
+    shadowMapUniforms[name] = marchUniforms[name];
+  });
+  marchUniforms.cloudShadowMap.value = shadowMapTarget.texture;
+  const bakeShadowMap = cloudParams.midCoverage > 0.0;
+
+  //Both decks' shadow on the world beneath them (cloud-ground-shadow-map.glsl), for
+  //WorldLightingRenderer to hand to the land, the sea and everything on them. Two
+  //cascades in the layers of one array, so a reader spends one texture unit on it:
+  //  0  fine, 8km across, ~10m texels: a cumulus shadow's edge is the sun's half
+  //     degree over the kilometre or two to the cloud base, 10 to 20m.
+  //  1  wide, 90km across, for the far ground and the long shadows of a low sun.
+  //Both extents divide CLOUD_NOISE_WRAP, so the field wrapping back to zero lands
+  //every texel on the same place in the clouds.
+  //
+  //The clouds never change shape, only slide with the wind, so each cascade is
+  //toroidal in the cloud field and a texel stays right wherever the observer goes
+  //(see the shader). That leaves only the light to follow, which moves slowly, so
+  //each frame bakes one strip of rows of each: the whole of the fine cascade every
+  //GROUND_SHADOW_FINE_STRIPS frames, the wide one every GROUND_SHADOW_WIDE_STRIPS.
+  //Baking all of both every frame cost about as much as the cloud march itself.
+  //
+  //...UNLESS THE LIGHT IS MOVING FAST. A texel holds the shadow along the light as it was when
+  //its strip was baked, so between bakes it goes stale by however far the light has moved; a
+  //strip then slides off and snaps back when its turn comes, and neighbouring strips sit at
+  //different points of that cycle. At sky-speed 1 the sun moves ~1e-6 rad a frame and nobody
+  //can see it; at sky-speed 40 it was a shadow edge twitching forward and back every 8 frames
+  //(measured on peaceful-island, 2026-10-06: 0.32 -> 0.47 -> snap 0.42 -> 0.58 -> snap 0.51 at
+  //one fixed spot). So the number of strips baked a frame follows the light: see tickGroundShadow.
+  //
+  //The map's size is 768 texels times <sky-cloud-shadow-resolution> (a multiplier, default 1,
+  //like <sky-cloud-resolution>). Halving it quarters the bake.
+  const GROUND_SHADOW_MAP_SIZE = Math.max(64, Math.round(768 * (cloudParams.shadowResolution || 1.0)));
+  const GROUND_SHADOW_FINE_EXTENT = 8000.0;
+  const GROUND_SHADOW_WIDE_EXTENT = 90000.0;
+  const GROUND_SHADOW_FINE_STRIPS = 8;
+  const GROUND_SHADOW_WIDE_STRIPS = 16;
+  //A jump further than this in one frame (a teleport) re-bakes everything at once.
+  const GROUND_SHADOW_JUMP_FRACTION = 0.125;
+  //How stale a texel may get from the light moving before its strip is re-baked: this fraction
+  //of a texel of sideways drift, for the highest cloud the map can see.
+  const GROUND_SHADOW_MAX_DRIFT_TEXELS = 0.05;
+  //The plane the map lives on: the lowest base any low cloud can have (stratus, at
+  //SPECIES_BASE_FRACTIONS[0] of the start height), else the mid deck's base.
+  const groundShadowPlaneHeight = cloudParams.coverage > 0.0 ?
+    cloudParams.startHeight * SPECIES_BASE_FRACTIONS[0] : cloudParams.midHeight;
+  const bakeGroundShadowMap = cloudParams.coverage > 0.0 || cloudParams.midCoverage > 0.0;
+  const groundShadowTarget = new THREE.WebGLArrayRenderTarget(GROUND_SHADOW_MAP_SIZE, GROUND_SHADOW_MAP_SIZE, 2, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    //Toroidal: the mips and the bilinear taps run straight across the wrap.
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    generateMipmaps: true,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  groundShadowTarget.texture.colorSpace = THREE.NoColorSpace;
+  const groundShadowMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.cloudGroundShadowMap.uniforms(),
+    vertexShader: materials.cloudGroundShadowMap.vertexShader,
+    fragmentShader: materials.cloudGroundShadowMap.fragmentShader(),
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const groundShadowUniforms = groundShadowMaterial.uniforms;
+  ['cloudBaseNoise', 'cloudDetailNoise', 'cloudWeatherMap', 'cloudCoverage', 'cloudType',
+  'cloudStartHeight', 'cloudEndHeight', 'cloudFadeInEndPercent', 'cloudFadeOutStartPercent',
+  'cloudCutoffDistance', 'cloudObserverRadius', 'cloudNoiseOffset', 'cloudWindDirection',
+  'midCloudCoverage', 'midCloudType', 'midCloudHeight'].forEach(function(name){
+    groundShadowUniforms[name] = marchUniforms[name];
+  });
+  groundShadowUniforms.groundShadowPlaneHeight.value = groundShadowPlaneHeight;
+
+  const groundShadowCascades = [
+    {extent: GROUND_SHADOW_FINE_EXTENT, strips: GROUND_SHADOW_FINE_STRIPS},
+    {extent: GROUND_SHADOW_WIDE_EXTENT, strips: GROUND_SHADOW_WIDE_STRIPS}
+  ];
+  const groundShadowLightsOn = function(position){
+    return position.y > LIGHT_REACHES_CLOUDS_Y ? 1.0 : 0.0;
+  };
+  //Both windows centre where the observer's own ray to the light crosses the plane --
+  //kilometres towards a low sun, and the ground around them looks its shadows up
+  //there. Centred on the observer instead, a low sun sent every lookup off the fine
+  //cascade into the wide one's 100m texels, and the shadows came out as squares.
+  //Capped, so a grazing light still keeps the observer inside the wide window.
+  const GROUND_SHADOW_MAX_CENTRE_SHIFT = 0.4 * GROUND_SHADOW_WIDE_EXTENT;
+  const groundShadowCentre = new THREE.Vector2();
+  const updateGroundShadowCentre = function(){
+    const light = skyState.sun.position.y > LIGHT_REACHES_CLOUDS_Y ? skyState.sun.position : skyState.moon.position;
+    const reach = groundShadowPlaneHeight / Math.max(light.y, 0.05);
+    groundShadowCentre.set(light.x * reach, light.z * reach);
+    const shift = groundShadowCentre.length();
+    if(shift > GROUND_SHADOW_MAX_CENTRE_SHIFT){
+      groundShadowCentre.multiplyScalar(GROUND_SHADOW_MAX_CENTRE_SHIFT / shift);
+    }
+  };
+  let groundShadowNeedsFullBake = true;
+  const previousGroundShadowOffset = new THREE.Vector2();
+  let previousSunOn = -1.0;
+  let previousMoonOn = -1.0;
+
+  //Where the plane stops describing the air above it: from the real base of the low
+  //deck's species (or the mid deck's base) to the top of the highest deck. Between the
+  //plane and that base a point is still under the clouds, and reads the plane through
+  //its own ray to the light.
+  const baseFraction = (function(){
+    const s = Math.min(Math.max(cloudParams.type, 0.0), 1.0) * 4.0;
+    const i = Math.min(Math.floor(s), 3);
+    return SPECIES_BASE_FRACTIONS[i] + (s - i) * (SPECIES_BASE_FRACTIONS[i + 1] - SPECIES_BASE_FRACTIONS[i]);
+  })();
+  const groundShadowFade = new THREE.Vector2(
+    cloudParams.coverage > 0.0 ? cloudParams.startHeight * baseFraction : cloudParams.midHeight,
+    cloudParams.midCoverage > 0.0 ? cloudParams.midHeight + MID_CLOUD_DEPTHS[1] : cloudParams.endHeight
+  );
+  groundShadowFade.y = Math.max(groundShadowFade.y, groundShadowFade.x + 1.0);
+
+  //What WorldLightingRenderer publishes. The vec4s are live, updated every frame.
+  this.groundShadow = {
+    fade: groundShadowFade,
+    enabled: bakeGroundShadowMap,
+    ready: false,
+    texture: groundShadowTarget.texture,
+    planeHeight: groundShadowPlaneHeight,
+    observerRadius: observerRadius,
+    cascades: [new THREE.Vector4(), new THREE.Vector4()],
+    centre: groundShadowCentre,
+    //Diagnostics: how many strips of each cascade the last frame re-baked (1 = the idle rate).
+    stripsPerFrame: [1, 1],
+    resolution: GROUND_SHADOW_MAP_SIZE
+  };
+  //One cascade: all of it, or `count` strips from strip `first` on (wrapping round).
+  const renderGroundShadowRows = function(index, y, rows){
+    if(rows <= 0){
+      return;
+    }
+    groundShadowTarget.scissor.set(0, y, GROUND_SHADOW_MAP_SIZE, rows);
+    groundShadowTarget.scissorTest = true;
+    renderer.setRenderTarget(groundShadowTarget, index);
+    renderer.render(scene, camera);
+  };
+  const bakeGroundShadowCascade = function(index, whole, first, count){
+    const cascade = groundShadowCascades[index];
+    const offset = marchUniforms.cloudNoiseOffset.value;
+    groundShadowUniforms.groundShadowCascade.value.set(offset.x, offset.y, cascade.extent, 0.0);
+    quad.material = groundShadowMaterial;
+    if(whole || count >= cascade.strips){
+      groundShadowTarget.scissorTest = false;
+      renderer.setRenderTarget(groundShadowTarget, index);
+      renderer.render(scene, camera);
+    }
+    else{
+      //Consecutive strips are one scissored render (two across the wrap), not one apiece:
+      //every render into this target regenerates its mips.
+      const rows = Math.ceil(GROUND_SHADOW_MAP_SIZE / cascade.strips);
+      const head = Math.min(count, cascade.strips - first);
+      renderGroundShadowRows(index, first * rows, Math.min(head * rows, GROUND_SHADOW_MAP_SIZE - first * rows));
+      renderGroundShadowRows(index, 0, (count - head) * rows);
+    }
+    groundShadowTarget.scissorTest = false;
+  };
+  //How fast the shadows are sliding because the LIGHT moves: a cloud h meters above the
+  //plane lands h * (light.xz / light.y) away from where it stands, so the change of that ratio
+  //is the drift per meter of height. Fast attack, slow release, so a burst of motion is met at
+  //once and the bake rate does not flicker frame to frame.
+  const previousSunLight = new THREE.Vector3();
+  const previousMoonLight = new THREE.Vector3();
+  let groundShadowLightKnown = false;
+  let groundShadowDriftRate = 0.0;
+  const groundShadowStripCursor = [0, 0];
+  const lightDrift = function(current, previous){
+    const cy = Math.max(current.y, 0.05);
+    const py = Math.max(previous.y, 0.05);
+    return Math.hypot(current.x / cy - previous.x / py, current.z / cy - previous.z / py);
+  };
+  //The highest cloud above the plane: its shadow is the one that slides furthest.
+  const groundShadowLever = Math.max(groundShadowFade.y - groundShadowPlaneHeight, 1.0);
+  //Strips this cascade needs this frame so no texel drifts more than the allowance before its
+  //strip comes round again: a full cycle of strips/k frames must stay under it.
+  const groundShadowStripsNeeded = function(cascade){
+    const allowance = GROUND_SHADOW_MAX_DRIFT_TEXELS * cascade.extent / GROUND_SHADOW_MAP_SIZE;
+    const perFrame = groundShadowDriftRate * groundShadowLever;
+    if(!(perFrame > 0.0)){
+      return 1;
+    }
+    return Math.min(cascade.strips, Math.max(1, Math.ceil(cascade.strips * perFrame / allowance)));
+  };
+  const tickGroundShadow = function(){
+    if(!bakeGroundShadowMap){
+      return;
+    }
+    const offset = marchUniforms.cloudNoiseOffset.value;
+    const sunOn = groundShadowLightsOn(skyState.sun.position);
+    const moonOn = groundShadowLightsOn(skyState.moon.position);
+    updateGroundShadowCentre();
+    groundShadowUniforms.groundShadowCentre.value.copy(groundShadowCentre);
+    groundShadowUniforms.groundShadowSunOn.value = sunOn;
+    groundShadowUniforms.groundShadowMoonOn.value = moonOn;
+    //A light coming up or going down changes every texel at once, and so does a jump.
+    let jump = offset.x - previousGroundShadowOffset.x;
+    jump -= CLOUD_NOISE_WRAP * Math.round(jump / CLOUD_NOISE_WRAP);
+    let jumpY = offset.y - previousGroundShadowOffset.y;
+    jumpY -= CLOUD_NOISE_WRAP * Math.round(jumpY / CLOUD_NOISE_WRAP);
+    if(Math.max(Math.abs(jump), Math.abs(jumpY)) > GROUND_SHADOW_JUMP_FRACTION * GROUND_SHADOW_FINE_EXTENT ||
+      sunOn !== previousSunOn || moonOn !== previousMoonOn){
+      groundShadowNeedsFullBake = true;
+    }
+    let drift = 0.0;
+    if(groundShadowLightKnown){
+      if(sunOn > 0.5){
+        drift = Math.max(drift, lightDrift(skyState.sun.position, previousSunLight));
+      }
+      if(moonOn > 0.5){
+        drift = Math.max(drift, lightDrift(skyState.moon.position, previousMoonLight));
+      }
+    }
+    groundShadowDriftRate = Math.max(drift, groundShadowDriftRate * 0.9);
+    previousSunLight.copy(skyState.sun.position);
+    previousMoonLight.copy(skyState.moon.position);
+    groundShadowLightKnown = true;
+    for(let i = 0; i < 2; ++i){
+      const cascade = groundShadowCascades[i];
+      const count = groundShadowNeedsFullBake ? cascade.strips : groundShadowStripsNeeded(cascade);
+      bakeGroundShadowCascade(i, groundShadowNeedsFullBake, groundShadowStripCursor[i], count);
+      groundShadowStripCursor[i] = (groundShadowStripCursor[i] + count) % cascade.strips;
+      self.groundShadow.stripsPerFrame[i] = count;
+    }
+    groundShadowNeedsFullBake = false;
+    previousGroundShadowOffset.copy(offset);
+    previousSunOn = sunOn;
+    previousMoonOn = moonOn;
+
+    for(let i = 0; i < 2; ++i){
+      const cascade = groundShadowCascades[i];
+      self.groundShadow.cascades[i].set(offset.x, offset.y, cascade.extent, cascade.extent / GROUND_SHADOW_MAP_SIZE);
+    }
+    self.groundShadow.ready = true;
+  };
+
+  const resolveMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.cloudResolve.uniforms(),
+    vertexShader: materials.cloudResolve.vertexShader,
+    fragmentShader: materials.cloudResolve.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const resolveUniforms = resolveMaterial.uniforms;
+  resolveUniforms.cloudMarchMap.value = marchTarget.texture;
+  resolveUniforms.cloudMarchDepth.value = marchTarget.textures[1];
+  resolveUniforms.cloudMarchSize.value.set(MARCH_SIZE, MARCH_SIZE);
+  resolveUniforms.cloudMarchTexelSize.value.set(1.0 / MARCH_SIZE, 1.0 / MARCH_SIZE);
+  resolveUniforms.cloudResolveSize.value.set(RESOLVE_SIZE, RESOLVE_SIZE);
+  resolveUniforms.cloudReprojectionHeight.value = cloudSpeciesMidHeight(cloudParams.type);
+  resolveUniforms.cloudMidReprojectionHeight.value = shadowMapDeckMiddle;
+  resolveUniforms.cloudMidSplitHeight.value = cloudParams.midCoverage > 0.0 ? cloudParams.midHeight : 1e9;
+  resolveUniforms.cloudEarthRadius.value = observerRadius;
+  resolveUniforms.cloudCutoffDistance.value = cloudParams.cutoffDistance;
+
+  //One quad in clip space, drawn with a bare camera whose matrices are identity.
+  const scene = new THREE.Scene();
+  const camera = new THREE.Camera();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), marchMaterial);
+  quad.frustumCulled = false;
+  scene.add(quad);
+
+  const previousCameraPosition = new THREE.Vector3();
+  let previousCloudTime = 0.0;
+  let previousTickTime = 0.0;
+  let smoothedFrameStep = 1000.0 / 60.0;
+  let cloudClock = 0.0;
+  let frame = 0;
+
+  const self = this;
+  let assetsNotReadyYet = true;
+  this.tick = function(t){
+    if(assetsNotReadyYet){
+      self.firstTick(t);
+      return;
+    }
+
+    //Same state juggling as the sun and moon targets: never let an offscreen pass
+    //render through the XR camera or trigger a shadow map update.
+    const initialRenderTarget = renderer.getRenderTarget();
+    const currentXrEnabled = renderer.xr.enabled;
+    const currentShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+    renderer.xr.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+
+    const amortize = (self.amortize && self.amortize.side > 1) ? self.amortize : null;
+    const amortizeCycle = amortize ? amortize.side * amortize.side : 1;
+    //A texel is marched every amortizeCycle frames, so step the jitter one further each
+    //cycle -- otherwise, with the cycle a multiple of the sequence, it lands on the same
+    //sub texel offset every time and the resolve never builds detail between texels.
+    const jitter = (amortize && amortize.jitter === false) ? noJitter :
+      jitterSequence[(frame + Math.floor(frame / amortizeCycle)) % HALTON_LENGTH];
+    const frameStep = t - previousTickTime;
+    const frameStepUsable = frame > 0 && frameStep > 0.0 && frameStep < CLOUD_HISTORY_MAX_GAP_MS;
+    if(frameStepUsable){
+      smoothedFrameStep += (frameStep - smoothedFrameStep) * CLOUD_TIME_SMOOTHING;
+      cloudClock += smoothedFrameStep;
+    }
+    const cloudTime = cloudParams.startSeed + cloudClock;
+    const deltaTime = cloudTime - previousCloudTime;
+
+    //The sky frame is three's world frame with x and z swapped and negated
+    //(see vertex.glsl), so that is how the camera is carried into it.
+    const cameraPosition = skyDirector.globalCameraPosition;
+    const cameraSkyX = -cameraPosition.z;
+    const cameraSkyZ = -cameraPosition.x;
+
+    //March
+    marchUniforms.sunHorizonFade.value = skyState.sun.horizonFade;
+    marchUniforms.moonHorizonFade.value = skyState.moon.horizonFade;
+    marchUniforms.scatteringSunIntensity.value = skyState.sun.intensity * atmosphericParameters.solarIntensity / 1367.0;
+    marchUniforms.scatteringMoonIntensity.value = skyState.moon.intensity * atmosphericParameters.lunarMaxIntensity / 29.0;
+    marchUniforms.cloudJitter.value.copy(jitter);
+    marchUniforms.cloudFrame.value = frame % 4096;
+    const parity = (CLOUD_CHECKERBOARD && !amortize) ? checkerboardParity(frame) : -1;
+    //Where we are over the cloud field: the camera's own position, minus how far the
+    //wind has carried the field (velocity * cloudTime / 500 meters, as it always was).
+    const windScaleTotal = cloudTime / 500.0;
+    marchUniforms.cloudNoiseOffset.value.set(
+      wrapNoiseOffset(cameraSkyX - cloudParams.velocity.x * windScaleTotal),
+      wrapNoiseOffset(cameraSkyZ - cloudParams.velocity.y * windScaleTotal)
+    );
+
+    if(bakeShadowMap){
+      const extent = shadowMapExtent();
+      shadowMapUniforms.cloudShadowMapExtent.value = extent;
+      marchUniforms.cloudShadowMapExtent.value = extent;
+      quad.material = shadowMapMaterial;
+      renderer.setRenderTarget(shadowMapTarget);
+      renderer.render(scene, camera);
+    }
+    tickGroundShadow();
+
+    marchMaterial = selectMarchMaterial();
+
+    //Sky light first, from the last frame's maps; then the mid deck alone, for next
+    //frame's sky light; then the march itself. No pass may have its own target bound
+    //as a texture, even unread -- WebGL refuses the draw as a feedback loop.
+    quad.material = marchMaterial;
+    marchUniforms.cloudPreviousMap.value = self.cloudMap;
+    marchUniforms.cloudMidSkyMap.value = midSkyTarget.texture;
+    marchUniforms.cloudAmbientMap.value = null;
+    marchUniforms.cloudAmbientPass.value = true;
+    renderer.setRenderTarget(ambientTarget);
+    renderer.render(scene, camera);
+    marchUniforms.cloudAmbientPass.value = false;
+    marchUniforms.cloudAmbientMap.value = ambientTarget.texture;
+    if(frame % SKY_LIGHT_TINT_INTERVAL === 0){
+      readSkyLightTint();
+    }
+    if(self.skyLightTintLive){
+      self.skyLightTint.lerp(skyLightTintTarget, SKY_LIGHT_TINT_EASING);
+    }
+
+    if(cloudParams.midCoverage > 0.0){
+      marchUniforms.cloudMidSkyPass.value = true;
+      marchUniforms.cloudMidSkyMap.value = null;
+      renderer.setRenderTarget(midSkyTarget);
+      renderer.render(scene, camera);
+      marchUniforms.cloudMidSkyPass.value = false;
+    }
+
+    //A cloud now at P, relative to the camera, was at P - wind * dt in the world last
+    //frame, and the camera itself moved -- so relative to last frame's camera it sat at
+    //P + (camera motion) - (wind motion). The wind term mirrors the offset in the density
+    //functions, velocity * cloudTime / 500. The resolve's history and the amortized
+    //march's carried texels both move by it.
+    const historyUsable = frameStepUsable;
+    const windScale = deltaTime / 500.0;
+    resolveUniforms.cloudReprojectionShift.value.set(
+      (cameraSkyX - previousCameraPosition.x) - cloudParams.velocity.x * windScale,
+      0.0,
+      (cameraSkyZ - previousCameraPosition.z) - cloudParams.velocity.y * windScale
+    );
+
+    let marchMap = marchTarget;
+    let amortizePacked = false;
+    if(amortize){
+      const targets = getAmortizeTargets();
+      marchMap = targets[amortizeIndex];
+      const full = amortizeReset || !historyUsable;
+      amortizePacked = !full;
+      marchUniforms.cloudAmortizeSide.value = full ? 0 : amortize.side;
+      bayerOffset(frame % amortizeCycle, amortize.side, marchUniforms.cloudAmortizeOffset.value);
+      marchUniforms.cloudAmortizeOffscreenSide.value = amortize.offscreenSide || amortize.side;
+      marchUniforms.cloudAmortizeFrame.value = frame;
+      marchUniforms.cloudAmortizeHistory.value = targets[1 - amortizeIndex].textures[0];
+      marchUniforms.cloudAmortizeHistoryDepth.value = targets[1 - amortizeIndex].textures[1];
+      marchUniforms.cloudAmortizeShift.value.copy(resolveUniforms.cloudReprojectionShift.value);
+      marchUniforms.cloudAmortizeHeight.value = resolveUniforms.cloudReprojectionHeight.value;
+      marchUniforms.cloudAmortizeMidHeight.value = resolveUniforms.cloudMidReprojectionHeight.value;
+      marchUniforms.cloudAmortizeMidSplit.value = resolveUniforms.cloudMidSplitHeight.value;
+      //On screen: the view cone's half diagonal plus a margin, for a turning head. The sky
+      //frame is three's world frame with x and z swapped and negated.
+      const viewCamera = skyDirector.camera;
+      if(viewCamera && viewCamera.isPerspectiveCamera){
+        viewCamera.getWorldDirection(viewForward);
+        marchUniforms.cloudViewForward.value.set(-viewForward.z, viewForward.y, -viewForward.x);
+        const tanHalfV = Math.tan(0.5 * viewCamera.fov * Math.PI / 180.0);
+        const tanHalfH = tanHalfV * viewCamera.aspect;
+        const halfDiagonal = Math.atan(Math.sqrt(tanHalfV * tanHalfV + tanHalfH * tanHalfH));
+        const halfAngle = halfDiagonal + (amortize.marginDegrees || 0.0) * Math.PI / 180.0;
+        marchUniforms.cloudViewCosHalfAngle.value = halfAngle >= Math.PI ? -2.0 : Math.cos(halfAngle);
+      }
+      else{
+        marchUniforms.cloudViewCosHalfAngle.value = -2.0;   //no camera: everything is on screen
+      }
+      amortizeReset = false;
+    }
+    marchUniforms.cloudCheckerboardParity.value = parity;
+    if(amortizePacked){
+      //The march proper, one texel per block into the packed target; then the merge,
+      //the same material in its cheap mode, writes the whole persistent map.
+      const packed = getPackedTarget(amortize.side);
+      renderer.setRenderTarget(packed);
+      renderer.render(scene, camera);
+      marchUniforms.cloudAmortizePacked.value = packed.textures[0];
+      marchUniforms.cloudAmortizePackedDepth.value = packed.textures[1];
+      marchUniforms.cloudAmortizeMerge.value = true;
+      renderer.setRenderTarget(marchMap);
+      renderer.render(scene, camera);
+      marchUniforms.cloudAmortizeMerge.value = false;
+      marchUniforms.cloudAmortizePacked.value = null;
+      marchUniforms.cloudAmortizePackedDepth.value = null;
+    }
+    else{
+      renderer.setRenderTarget(marchMap);
+      renderer.render(scene, camera);
+    }
+    marchUniforms.cloudCheckerboardParity.value = -1;
+    marchUniforms.cloudAmortizeSide.value = 0;
+    marchUniforms.cloudAmortizeHistory.value = null;
+    marchUniforms.cloudAmortizeHistoryDepth.value = null;
+    if(amortize){
+      amortizeIndex = 1 - amortizeIndex;
+    }
+    resolveUniforms.cloudMarchMap.value = marchMap.textures[0];
+    resolveUniforms.cloudMarchDepth.value = marchMap.textures[1];
+    resolveUniforms.cloudJitter.value.copy(jitter);
+    resolveUniforms.cloudCheckerboardParity.value = parity;
+    resolveUniforms.cloudHistoryBlend.value = historyUsable ? CLOUD_TAA_BLEND : 1.0;
+    resolveUniforms.cloudHistoryMap.value = resolveTargets[1 - writeIndex].texture;
+
+    quad.material = resolveMaterial;
+    renderer.setRenderTarget(resolveTargets[writeIndex]);
+    renderer.render(scene, camera);
+
+    self.cloudMap = resolveTargets[writeIndex].texture;
+    writeIndex = 1 - writeIndex;
+
+    previousCameraPosition.set(cameraSkyX, 0.0, cameraSkyZ);
+    previousCloudTime = cloudTime;
+    previousTickTime = t;
+    ++frame;
+
+    renderer.xr.enabled = currentXrEnabled;
+    renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
+    renderer.setRenderTarget(initialRenderTarget);
+  };
+
+  this.firstTick = function(t){
+    if(!assetManager.hasLoadedImages){
+      return;
+    }
+
+    //These are live references into the sky state, so they only need hooking up once.
+    marchUniforms.sunPosition.value = skyState.sun.position;
+    marchUniforms.moonPosition.value = skyState.moon.position;
+    marchUniforms.moonLightColor.value = skyState.moon.lightingModifier;
+    shadowMapUniforms.sunPosition.value = skyState.sun.position;
+    shadowMapUniforms.moonPosition.value = skyState.moon.position;
+    groundShadowUniforms.sunPosition.value = skyState.sun.position;
+    groundShadowUniforms.moonPosition.value = skyState.moon.position;
+
+    //One fixed tile. The march walks it through time with the golden ratio itself,
+    //which averages out far more evenly than hopping between random tiles.
+    marchUniforms.blueNoiseTexture.value = assetManager.images.blueNoiseImages[0];
+
+    //Compile every build of the march now, on a cheap one texel draw each, so the
+    //switch at dawn and dusk does not stall a frame.
+    const initialRenderTarget = renderer.getRenderTarget();
+    const currentXrEnabled = renderer.xr.enabled;
+    const currentShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+    renderer.xr.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+    marchUniforms.cloudAmbientPass.value = true;
+    [marchMaterials.sun, marchMaterials.moon, marchMaterials.both].forEach(function(material){
+      quad.material = material;
+      renderer.setRenderTarget(ambientTarget);
+      renderer.render(scene, camera);
+    });
+    marchUniforms.cloudAmbientPass.value = false;
+    renderer.xr.enabled = currentXrEnabled;
+    renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
+    renderer.setRenderTarget(initialRenderTarget);
+
+    assetsNotReadyYet = false;
+    self.tick(t);
+  };
+};
+
+//Marches the aurora once per frame into a map of the upper hemisphere, indexed by
+//direction, and publishes it as this.auroraMap. The sky dome, the moon pass and the
+//metering pass all sample that one map instead of each running their own ray
+//marcher. It is the same stereographic map as the clouds (see CloudRenderer.js),
+//with none of their reprojection: the aurora emits but is never lit, and it hangs
+//100km and more overhead, so neither the sun nor the camera moving changes it.
+//
+//Two passes per frame:
+//  curtain -- the shape of every arc along its length, into three 4096 x 1 strips
+//             with mipmaps (aurora-curtain.glsl).
+//  march   -- each map texel marched through the shell the curtains hang in, at a
+//             sub texel Halton offset with a blue noise step jitter that walks in
+//             time, and blended into the last frame's map, which ping-pongs between
+//             two targets (aurora-march.glsl). Only the aurora's own drift has to
+//             get through that history, so a short window is plenty.
+StarrySky.Renderers.AuroraRenderer = function(skyDirector){
+  const renderer = skyDirector.renderer;
+  const assetManager = skyDirector.assetManager;
+  const atmosphereLUTLibrary = skyDirector.atmosphereLUTLibrary;
+  const auroraParameters = assetManager.data.skyAurora;
+  const locationData = assetManager.data.skyLocationData;
+  const materials = StarrySky.Materials.Aurora;
+
+  //Weight of the new frame in the history, a window of about 7 frames. The aurora
+  //drifts a texel in several seconds, so nothing ghosts; the window only has to
+  //swallow the march jitter.
+  const AURORA_HISTORY_BLEND = 0.15;
+
+  //A gap longer than this between frames (a backgrounded tab, a debugger pause)
+  //means the history no longer describes the sky, so it is thrown away.
+  const AURORA_HISTORY_MAX_GAP_MS = 1000.0;
+
+  //Must match AURORA_MAP_K in aurora-march.glsl and atmosphere-pass.glsl, and
+  //CLOUD_MAP_K in the cloud shaders: tan(94 degrees / 2).
+  const AURORA_MAP_K = 1.0723687100246826;
+
+  //Sub texel jitter sequence, Halton bases 2 and 3, centred on zero.
+  const HALTON_LENGTH = 16;
+  const halton = function(index, base){
+    let result = 0.0;
+    let fraction = 1.0 / base;
+    let i = index;
+    while(i > 0){
+      result += (i % base) * fraction;
+      i = Math.floor(i / base);
+      fraction /= base;
+    }
+    return result;
+  };
+  const jitterSequence = [];
+  for(let i = 1; i <= HALTON_LENGTH; ++i){
+    jitterSequence.push(new THREE.Vector2(halton(i, 2) - 0.5, halton(i, 3) - 0.5));
+  }
+
+  //The map is stereographic from the nadir, so N / (2 K) texels per radian on the
+  //horizon and half that at the zenith. The curtains are sheets a few km thick
+  //with crisp folds, so a texel per screen pixel at the horizon.
+  const AURORA_MAP_TEXELS_PER_PIXEL = 1.0;
+  const AURORA_MAP_MIN_SIZE = 512;
+  const AURORA_MAP_MAX_SIZE = 1024;
+  const auroraMapTexels = 2.0 * AURORA_MAP_K * skyDirector.pixelsPerRadian * AURORA_MAP_TEXELS_PER_PIXEL;
+  const MAP_SIZE = Math.min(Math.max(Math.ceil(auroraMapTexels / 64.0) * 64, AURORA_MAP_MIN_SIZE), AURORA_MAP_MAX_SIZE);
+
+  const createTarget = function(){
+    const target = new THREE.WebGLRenderTarget(MAP_SIZE, MAP_SIZE, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      generateMipmaps: false,
+      depthBuffer: false,
+      stencilBuffer: false
+    });
+    target.texture.colorSpace = THREE.NoColorSpace;
+    return target;
+  };
+  const targets = [createTarget(), createTarget()];
+
+  //The curtains: three strips, one arc per channel, which the march reads with
+  //mipmaps. Half floats hold the folds (under ~100km) to a few tens of metres.
+  //Must match AURORA_CURTAIN_TEXELS in aurora-march.glsl.
+  const AURORA_CURTAIN_TEXELS = 4096;
+  const curtainTarget = new THREE.WebGLRenderTarget(AURORA_CURTAIN_TEXELS, 1, {
+    count: 3,
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    generateMipmaps: true,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  curtainTarget.textures.forEach(function(texture){
+    texture.colorSpace = THREE.NoColorSpace;
+  });
+  const curtainMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.auroraCurtain.uniforms(),
+    vertexShader: materials.auroraCurtain.vertexShader,
+    fragmentShader: materials.auroraCurtain.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const curtainUniforms = curtainMaterial.uniforms;
+
+  //The aurora's clock is in seconds, wrapped every ~28 hours so the noise inputs
+  //stay small. The wrap is a jump, but not one anybody will sit through.
+  const AURORA_TIME_WRAP_SECONDS = 100000.0;
+
+  //Pulsating patches (aurora-patch.glsl): a map of the ground around the observer,
+  //mipmapped so a long march step averages the patches it jumps over. Must match
+  //AURORA_PATCH_TEXELS in aurora-march.glsl.
+  const AURORA_PATCH_TEXELS = 256;
+  const patchTarget = new THREE.WebGLRenderTarget(AURORA_PATCH_TEXELS, AURORA_PATCH_TEXELS, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    generateMipmaps: true,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  patchTarget.texture.colorSpace = THREE.NoColorSpace;
+  const patchMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.auroraPatch.uniforms(),
+    vertexShader: materials.auroraPatch.vertexShader,
+    fragmentShader: materials.auroraPatch.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const patchUniforms = patchMaterial.uniforms;
+  let writeIndex = 0;
+
+  //The map every sky pass samples. Starts as an untouched target, which WebGL
+  //zero fills -- no aurora -- until the first frame has been marched.
+  this.auroraMap = targets[1].texture;
+
+  const marchMaterial = new THREE.ShaderMaterial({
+    uniforms: materials.auroraMarch.uniforms(),
+    vertexShader: materials.auroraMarch.vertexShader,
+    fragmentShader: materials.auroraMarch.fragmentShader(atmosphereLUTLibrary.atmosphereFunctionsString),
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false
+  });
+  const uniforms = marchMaterial.uniforms;
+  //What each emitter looks like: linear sRGB per kilorayleigh, in units of the
+  //luminance of a real moonless sky (22 mag per square arcsecond, 1.712e-4 cd/m2).
+  //From the CIE 1931 2 degree observer (colord's CIE1931-2deg-XYZ table) at
+  //683 lm/W, with 1 R = 1e10 / (4 pi) photons per m2 per s per sr, taken to
+  //linear sRGB and brought into gamut by clipping the negative channels and
+  //rescaling to the true luminance, which keeps the lines saturated. One kR of
+  //557.7nm comes to 1.93e-4 cd/m2.
+  //  prompt -- N2+ 427.8nm, with 3 kR of the N2 first positive bands (654 to
+  //            680nm) for each kR of it: the magenta of the lower fringe
+  //  green  -- O(1S) 557.7nm
+  //  red    -- O(1D) 630.0nm and 636.4nm, 3 to 1
+  const PROMPT_EMISSION = new THREE.Vector3(0.46516, 0.0, 0.71160);
+  const GREEN_EMISSION = new THREE.Vector3(0.29969, 1.48808, 0.0);
+  const RED_EMISSION = new THREE.Vector3(1.17461, 0.0, 0.0);
+
+  //The old per species tags still work, on top of the physics. A colour tag swaps
+  //the line's colour for its own at the line's luminance; an intensity tag scales
+  //the line by its ratio to the default below. These defaults must match
+  //StarrySky.DefaultData.skyAurora in SkyAurora.js. The cutoff tags thresholded
+  //the retired caustic texture and do nothing now.
+  const DEFAULT_NITROGEN_INTENSITY = 4.0;
+  const DEFAULT_MOLECULAR_OXYGEN_INTENSITY = 2.0;
+  const DEFAULT_ATOMIC_OXYGEN_INTENSITY = 0.3;
+  const BT709 = new THREE.Vector3(0.2126, 0.7152, 0.0722);
+  const sRGBToLinear = function(c){
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const emission = function(physical, colorSet, color, intensity, defaultIntensity){
+    const result = physical.clone();
+    if(colorSet){
+      const custom = new THREE.Vector3(sRGBToLinear(color.red / 255.0), sRGBToLinear(color.green / 255.0), sRGBToLinear(color.blue / 255.0));
+      const customLuminance = custom.dot(BT709);
+      result.copy(customLuminance > 0.0 ? custom.multiplyScalar(physical.dot(BT709) / customLuminance) : custom);
+    }
+    return result.multiplyScalar(intensity / defaultIntensity);
+  };
+  //The tags were named for the species as v1 understood them: nitrogen for the
+  //pink fringe, molecular oxygen for the green (really atomic, O(1S)), and atomic
+  //oxygen for the red.
+  uniforms.auroraPromptEmission.value.copy(emission(PROMPT_EMISSION, auroraParameters.nitrogenColorSet, auroraParameters.nitrogenColor, auroraParameters.nitrogenIntensity, DEFAULT_NITROGEN_INTENSITY));
+  uniforms.auroraGreenEmission.value.copy(emission(GREEN_EMISSION, auroraParameters.molecularOxygenColorSet, auroraParameters.molecularOxygenColor, auroraParameters.molecularOxygenIntensity, DEFAULT_MOLECULAR_OXYGEN_INTENSITY));
+  uniforms.auroraRedEmission.value.copy(emission(RED_EMISSION, auroraParameters.atomicOxygenColorSet, auroraParameters.atomicOxygenColor, auroraParameters.atomicOxygenIntensity, DEFAULT_ATOMIC_OXYGEN_INTENSITY));
+
+  uniforms.numberOfAuroraRaymarchingSteps.value = auroraParameters.raymarchSteps;
+  uniforms.auroraMapTexelSize.value.set(1.0 / MAP_SIZE, 1.0 / MAP_SIZE);
+  uniforms.auroraFoldMap.value = curtainTarget.textures[0];
+  uniforms.auroraBrightnessMap.value = curtainTarget.textures[1];
+  uniforms.auroraRayMap.value = curtainTarget.textures[2];
+  uniforms.auroraPatchMap.value = patchTarget.texture;
+
+  //Where the curtains hang. <sky-aurora> is a request for an aurora in THIS sky, so
+  //the arcs are laid out overhead wherever the sky is, and the storm sets how
+  //strong they are rather than where they are. Only their orientation comes from
+  //the Earth: curtains run along magnetic east and west, so they are turned to the
+  //observer's bearing to the geomagnetic pole of their hemisphere, taking the field
+  //as a tilted dipole whose north pole (IGRF-13, 2025) sits here, geographic degrees.
+  const GEOMAGNETIC_NORTH_POLE_LATITUDE = 80.7;
+  const GEOMAGNETIC_NORTH_POLE_LONGITUDE = -72.7;
+  const DEG_2_RAD = Math.PI / 180.0;
+
+  //The arcs: spread across a band this many km wide, centred this far poleward of
+  //the zenith, on an oval of this radius, hanging along a field that dips at the
+  //angle typical of the auroral zone.
+  const ARC_BAND_WIDTH = 600.0;
+  const ARC_BAND_CENTRE = 100.0;
+  const OVAL_RADIUS = 2500.0;
+  const FIELD_DIP_DEGREES = 77.0;
+  //Must match AURORA_ARC_FRACTION in aurora-march.glsl: the middle of the four arcs.
+  const ARC_FRACTION_MIDDLE = 0.475;
+
+  //What the storm does to the display, all smooth in Kp so that a weather system
+  //can blend it. Brightness doubles every two Kp, from a faint quiet arc (a
+  //curtain seen from below about 3kR of green at Kp 0) to an overhead display of
+  //60kR and more at Kp 9, eleven times Kp 2; Kp 5 sits about where the curtains
+  //were tuned before the storm existed. Harder electrons push the lower edge down
+  //until the pink fringe shows; great storms add a high red; the arcs fold further,
+  //spread wider and move faster.
+  const stormBrightness = function(kp){return 0.2 * Math.pow(2.0, 0.5 * kp);};
+  const stormEnergy = function(kp){return 0.2 + 0.7 * kp / 9.0;};
+  const stormRed = function(kp){return 1.0 + kp * kp / 20.0;};
+  const stormFolding = function(kp){return 0.6 + 0.8 * kp / 9.0;};
+  const stormSpread = function(kp){return 0.8 + 0.6 * kp / 9.0;};
+  const stormSpeed = function(kp){return 0.5 + kp / 6.0;};
+
+  //Substorms. Every so often an arc brightens slowly (growth), then breaks up: in
+  //half a minute it flares several times brighter, its rays race and its folds
+  //deepen as it surges poleward (expansion), and over the next few minutes it fades
+  //while pulsating patches come up across the sky (recovery). They come every 15
+  //minutes on a quiet night down to every 6 in a great storm, each cycle a little
+  //longer or shorter than the last, and not at all below Kp 1. The cycle runs on the
+  //wall clock, capped per frame like the aurora's own clock. Set
+  //skyAurora.substorms to false to hold the display steady, for a weather system
+  //that would rather drive the storm itself.
+  const SUBSTORM_PERIOD_QUIET = 900.0;
+  const SUBSTORM_PERIOD_STORM = 360.0;
+  const SUBSTORM_PERIOD_SPREAD = 0.5;       //Each cycle is 0.75 to 1.25 of the above
+  const SUBSTORM_GROWTH_BRIGHTENING = 0.3;  //How far the arc brightens before it breaks
+  const SUBSTORM_RISE = 15.0;               //Seconds from onset to peak
+  const SUBSTORM_DECAY = 180.0;             //e-folding seconds of the fade
+  const SUBSTORM_RECOVERY = [60.0, 240.0, 400.0]; //Patches start, peak, then e-fold
+  //Peak brightening, on top of the storm's own. It has to be large: the tonemapper
+  //squeezes a bright display, and at 3 (four times the light) a breakup read as a
+  //mild swell.
+  const SUBSTORM_BRIGHTENING = 6.0;
+  const SUBSTORM_SPEEDUP = 3.0;
+  const SUBSTORM_FOLDING = 1.0;
+  const SUBSTORM_HARDENING = 0.25;          //Extra electron energy, for the pink fringe
+  const SUBSTORM_SPREAD = 0.3;
+  const SUBSTORM_POLEWARD_SURGE = 150.0;    //km the arcs surge poleward at the peak
+  //Pulsating patch brightness against AURORA_COLUMN_KR: a faint background from
+  //Kp 3 up, and most of it in recovery. A full patch is then a few kR of green.
+  const PATCH_BACKGROUND = 0.025;
+  const PATCH_RECOVERY = 0.15;
+  const smoothstep = function(edge0, edge1, x){
+    const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0.0), 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  };
+  const cycleHash = function(n){
+    const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const substormPeriod = function(kp, index){
+    const base = SUBSTORM_PERIOD_QUIET + (SUBSTORM_PERIOD_STORM - SUBSTORM_PERIOD_QUIET) * kp / 9.0;
+    return base * (1.0 - 0.5 * SUBSTORM_PERIOD_SPREAD + SUBSTORM_PERIOD_SPREAD * cycleHash(index));
+  };
+  let substormIndex = 0;
+  let substormCyclePeriod = substormPeriod(auroraParameters.activity, 0);
+  //Start most of the way through the first cycle, so the first breakup comes within
+  //a couple of minutes of the page opening rather than a quarter of an hour.
+  let substormTime = 0.8 * substormCyclePeriod;
+  //Where the last cycle left off when this one began. Each cycle fades these out as
+  //its own phases rise, so the turn from one cycle to the next never jumps: not at
+  //the natural end of a cycle, nor when triggerSubstorm cuts one short mid growth,
+  //mid breakup or mid recovery.
+  const substormCarry = {growth: 0.0, expansion: 0.0, recovery: 0.0};
+  const substormPhases = function(c, P, carry, out){
+    const rise = smoothstep(0.0, SUBSTORM_RISE, c);
+    out.growth = SUBSTORM_GROWTH_BRIGHTENING * smoothstep(0.6 * P, P, c) + carry.growth * (1.0 - rise);
+    out.expansion = Math.max(rise * Math.exp(-Math.max(c - SUBSTORM_RISE, 0.0) / SUBSTORM_DECAY), carry.expansion * Math.exp(-c / SUBSTORM_DECAY));
+    out.recovery = smoothstep(SUBSTORM_RECOVERY[0], SUBSTORM_RECOVERY[1], c) * Math.exp(-Math.max(c - SUBSTORM_RECOVERY[1], 0.0) / SUBSTORM_RECOVERY[2]) + carry.recovery * (1.0 - smoothstep(0.0, SUBSTORM_RECOVERY[0], c));
+    return out;
+  };
+  const substormEnd = {growth: 0.0, expansion: 0.0, recovery: 0.0};
+  let substormEndsAt = null; //Set by triggerSubstorm to cut the cycle short
+  const turnSubstormCycle = function(kp){
+    substormPhases(substormEndsAt !== null ? substormEndsAt : substormCyclePeriod, substormCyclePeriod, substormCarry, substormEnd);
+    //Leaving the first, unseen cycle hands over only its growth (see updateSubstorm).
+    const seen = substormIndex > 0 ? 1.0 : 0.0;
+    substormCarry.growth = substormEnd.growth;
+    substormCarry.expansion = seen * substormEnd.expansion;
+    substormCarry.recovery = seen * substormEnd.recovery;
+    substormEndsAt = null;
+    ++substormIndex;
+    substormCyclePeriod = substormPeriod(kp, substormIndex);
+  };
+  const substormNow = {growth: 0.0, expansion: 0.0, recovery: 0.0};
+  const substorm = {growth: 0.0, expansion: 0.0, recovery: 0.0};
+  const updateSubstorm = function(kp, stepSeconds){
+    substormTime += stepSeconds;
+    if(substormEndsAt !== null){
+      substormTime = 0.0;
+      turnSubstormCycle(kp);
+    }
+    while(substormTime >= substormCyclePeriod){
+      substormTime -= substormCyclePeriod;
+      turnSubstormCycle(kp);
+    }
+    substormPhases(substormTime, substormCyclePeriod, substormCarry, substormNow);
+    const strength = auroraParameters.substorms === false ? 0.0 : smoothstep(1.0, 4.0, kp);
+    //The first cycle starts part way through, so its breakup and recovery would
+    //belong to a substorm from before the page opened: only its growth counts, and
+    //the first patches follow the first breakup anybody actually sees.
+    const seen = substormIndex > 0 ? 1.0 : 0.0;
+    substorm.growth = strength * substormNow.growth;
+    substorm.expansion = strength * seen * substormNow.expansion;
+    substorm.recovery = strength * seen * substormNow.recovery;
+  };
+
+  //Break up now: the current cycle ends on the next frame and the expansion begins,
+  //rising from wherever the display was. For a weather system, or for impatience:
+  //StarrySky.skyDirectorRef.renderers.auroraRenderer.triggerSubstorm().
+  this.triggerSubstorm = function(){
+    substormEndsAt = substormTime;
+  };
+
+  //How much the aurora lights the scene, for LightingManager: 1 is a steady Kp 5
+  //display, and it follows the storm and the substorms.
+  this.ambientStrength = 0.0;
+
+  //The aurora's own clock runs faster in a stronger storm. It is integrated one
+  //frame at a time, so a change of pace never jumps the curtains; a frame step is
+  //capped so a paused tab does not lurch them either.
+  const AURORA_MAX_CLOCK_STEP_SECONDS = 0.25;
+  let auroraClock = 0.0;
+  let wallClock = 0.0;
+
+  uniforms.auroraOvalRadius.value = OVAL_RADIUS;
+  uniforms.auroraCotDip.value = 1.0 / Math.tan(FIELD_DIP_DEGREES * DEG_2_RAD);
+
+  //Everything here is read afresh every frame -- the observer's position and
+  //skyAurora.activity both -- so either can be changed while the sky runs.
+  const updateAuroraPlacement = function(){
+    const kp = Math.min(Math.max(auroraParameters.activity, 0.0), 9.0);
+    const latitude = locationData.latitude * DEG_2_RAD;
+    const longitude = locationData.longitude * DEG_2_RAD;
+    const poleLatitude = GEOMAGNETIC_NORTH_POLE_LATITUDE * DEG_2_RAD;
+    const poleLongitude = GEOMAGNETIC_NORTH_POLE_LONGITUDE * DEG_2_RAD;
+
+    //Which hemisphere's pole: the sign of the geomagnetic latitude.
+    const southern = Math.sin(latitude) * Math.sin(poleLatitude) + Math.cos(latitude) * Math.cos(poleLatitude) * Math.cos(longitude - poleLongitude) < 0.0;
+
+    //Poleward is the initial great circle bearing to that pole, clockwise from
+    //north. The sky frame has x SOUTH, y up and z west: the frame
+    //SkyInterpolator.cpp rotates the sun and moon into (the north celestial pole
+    //lands at x = -cos(latitude)), so north is -x and east is -z.
+    const targetLatitude = southern ? -poleLatitude : poleLatitude;
+    const targetLongitude = southern ? poleLongitude + Math.PI : poleLongitude;
+    const deltaLongitude = targetLongitude - longitude;
+    const bearing = Math.atan2(
+      Math.sin(deltaLongitude) * Math.cos(targetLatitude),
+      Math.cos(latitude) * Math.sin(targetLatitude) - Math.sin(latitude) * Math.cos(targetLatitude) * Math.cos(deltaLongitude)
+    );
+    uniforms.auroraPoleward.value.set(-Math.cos(bearing), -Math.sin(bearing));
+
+    //The band of arcs overhead, widening with the storm about a fixed centre and
+    //surging poleward in a substorm.
+    const e = substorm.expansion;
+    const bandWidth = ARC_BAND_WIDTH * stormSpread(kp) * (1.0 + SUBSTORM_SPREAD * e);
+    uniforms.auroraOvalWidth.value = bandWidth;
+    uniforms.auroraOvalOffset.value = ARC_BAND_CENTRE + SUBSTORM_POLEWARD_SURGE * e - ARC_FRACTION_MIDDLE * bandWidth;
+
+    const brightness = stormBrightness(kp) * (1.0 + substorm.growth + SUBSTORM_BRIGHTENING * e);
+    uniforms.auroraColumnScale.value = brightness;
+    uniforms.auroraEnergy.value = Math.min(stormEnergy(kp) + SUBSTORM_HARDENING * e, 1.0);
+    uniforms.auroraRedScale.value = stormRed(kp);
+    curtainUniforms.auroraFoldScale.value = stormFolding(kp) * (1.0 + SUBSTORM_FOLDING * e);
+    const patchScale = PATCH_BACKGROUND * smoothstep(3.0, 7.0, kp) + PATCH_RECOVERY * substorm.recovery;
+    uniforms.auroraPatchScale.value = patchScale;
+
+    self.ambientStrength = (brightness + patchScale) / stormBrightness(5.0);
+    return kp;
+  };
+
+  //One quad in clip space, drawn with a bare camera whose matrices are identity.
+  const scene = new THREE.Scene();
+  const camera = new THREE.Camera();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), marchMaterial);
+  quad.frustumCulled = false;
+  scene.add(quad);
+
+  let previousTickTime = 0.0;
+  let frame = 0;
+
+  const self = this;
+  let assetsNotReadyYet = true;
+  this.tick = function(t){
+    if(assetsNotReadyYet){
+      self.firstTick(t);
+      return;
+    }
+
+    //Same state juggling as the cloud map: never let an offscreen pass render
+    //through the XR camera or trigger a shadow map update.
+    const initialRenderTarget = renderer.getRenderTarget();
+    const currentXrEnabled = renderer.xr.enabled;
+    const currentShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+    renderer.xr.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+
+    const frameStep = t - previousTickTime;
+    const historyUsable = frame > 0 && frameStep > 0.0 && frameStep < AURORA_HISTORY_MAX_GAP_MS;
+    const kp = Math.min(Math.max(auroraParameters.activity, 0.0), 9.0);
+    const stepSeconds = frame > 0 && frameStep > 0.0 ? Math.min(frameStep * 0.001, AURORA_MAX_CLOCK_STEP_SECONDS) : 0.0;
+    updateSubstorm(kp, stepSeconds);
+    updateAuroraPlacement();
+    auroraClock = (auroraClock + stepSeconds * stormSpeed(kp) * (1.0 + SUBSTORM_SPEEDUP * substorm.expansion)) % AURORA_TIME_WRAP_SECONDS;
+    wallClock = (wallClock + stepSeconds) % AURORA_TIME_WRAP_SECONDS;
+
+    //Curtains first; the march reads them.
+    curtainUniforms.auroraTime.value = auroraClock;
+    quad.material = curtainMaterial;
+    renderer.setRenderTarget(curtainTarget);
+    renderer.render(scene, camera);
+
+    //Patches blink on the wall clock: pulsation does not quicken with the storm.
+    if(uniforms.auroraPatchScale.value > 0.0){
+      patchUniforms.auroraPatchTime.value = wallClock;
+      quad.material = patchMaterial;
+      renderer.setRenderTarget(patchTarget);
+      renderer.render(scene, camera);
+    }
+
+    uniforms.auroraJitter.value.copy(jitterSequence[frame % HALTON_LENGTH]);
+    uniforms.auroraFrame.value = frame % 4096;
+    uniforms.auroraHistoryBlend.value = historyUsable ? AURORA_HISTORY_BLEND : 1.0;
+    uniforms.auroraHistoryMap.value = targets[1 - writeIndex].texture;
+
+    quad.material = marchMaterial;
+    renderer.setRenderTarget(targets[writeIndex]);
+    renderer.render(scene, camera);
+
+    self.auroraMap = targets[writeIndex].texture;
+    writeIndex = 1 - writeIndex;
+
+    previousTickTime = t;
+    ++frame;
+
+    renderer.xr.enabled = currentXrEnabled;
+    renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
+    renderer.setRenderTarget(initialRenderTarget);
+  };
+
+  this.firstTick = function(t){
+    if(!assetManager.hasLoadedImages){
+      return;
+    }
+
+    //One fixed tile, walked through time by the golden ratio in the march.
+    uniforms.blueNoiseTexture.value = assetManager.images.blueNoiseImages[0];
+    //A live reference into the sky state, for the sunlit tops.
+    uniforms.auroraSunDirection.value = skyDirector.skyState.sun.position;
+
+    assetsNotReadyYet = false;
+    self.tick(t);
+  };
+};
+
 StarrySky.Renderers.AtmosphereRenderer = function(skyDirector){
   this.skyDirector = skyDirector;
   this.geometry = new THREE.IcosahedronGeometry(5000.0, 4);
 
   //Create our material late
   const assetManager = skyDirector.assetManager;
-  const auroraParameters = assetManager.data.skyAurora;
   const atmosphericParameters = assetManager.data.skyAtmosphericParameters;
   const skyState = skyDirector.skyState;
-  const scratchColor = new THREE.Color();
   this.atmosphereMaterial = new THREE.ShaderMaterial({
     uniforms: JSON.parse(JSON.stringify(StarrySky.Materials.Atmosphere.atmosphereShader.uniforms(
       false, //sun pass
       false, //moon pass
       false, //metering pass
       assetManager.data.skyAurora.auroraEnabled,  //aurora enabled
-      assetManager.data.skyCloud.cloudsEnabled  //clouds enabled
+      assetManager.data.skyCloud.cloudsEnabled,  //clouds enabled
+      assetManager.data.skyMilkyWay.milkyWayEnabled,  //milky way enabled
+      assetManager.data.skyHalos.halosEnabled  //halos enabled
     ))),
     side: THREE.BackSide,
     blending: THREE.NormalBlending,
@@ -7084,47 +12440,33 @@ StarrySky.Renderers.AtmosphereRenderer = function(skyDirector){
       false, //moon pass
       false, //metering pass
       assetManager.data.skyAurora.auroraEnabled,  //aurora enabled
-      assetManager.data.skyCloud.cloudsEnabled  //clouds enabled
+      assetManager.data.skyCloud.cloudsEnabled,  //clouds enabled
+      assetManager.data.skyMilkyWay.milkyWayEnabled,  //milky way enabled
+      assetManager.data.skyHalos.halosEnabled ? assetManager.data.skyHalos.atlas : false  //halo atlas layout
     )
   });
   this.atmosphereMaterial.uniforms.rayleighInscatteringSum.value = skyDirector.atmosphereLUTLibrary.rayleighScatteringSum;
   this.atmosphereMaterial.uniforms.mieInscatteringSum.value = skyDirector.atmosphereLUTLibrary.mieScatteringSum;
   this.atmosphereMaterial.uniforms.transmittance.value = skyDirector.atmosphereLUTLibrary.transmittance;
-  if(assetManager.data.skyCloud.cloudsEnabled){
-    this.atmosphereMaterial.uniforms.cloudLUTs.value = skyDirector.cloudLUTLibrary.repeating3DCloudNoiseTextures;
+
+  //The uniforms went through a JSON clone above, which leaves a plain {x, y, z} where a
+  //Vector3 was, so give the halo gains back real vectors to write into every frame.
+  if(assetManager.data.skyHalos.halosEnabled){
+    this.atmosphereMaterial.uniforms.sunHaloGains.value = new THREE.Vector3();
+    this.atmosphereMaterial.uniforms.moonHaloGains.value = new THREE.Vector3();
   }
-  if(assetManager.data.skyAurora.auroraEnabled){
-    this.atmosphereMaterial.uniforms.nitrogenColor.value = new THREE.Vector3(
-      auroraParameters.nitrogenColor.red / 255.0,
-      auroraParameters.nitrogenColor.green / 255.0,
-      auroraParameters.nitrogenColor.blue / 255.0,
-    );
-    this.atmosphereMaterial.uniforms.nitrogenCutOff.value = auroraParameters.nitrogenCutOff;
-    this.atmosphereMaterial.uniforms.nitrogenIntensity.value = auroraParameters.nitrogenIntensity;
 
-    this.atmosphereMaterial.uniforms.molecularOxygenColor.value = new THREE.Vector3(
-      auroraParameters.molecularOxygenColor.red / 255.0,
-      auroraParameters.molecularOxygenColor.green / 255.0,
-      auroraParameters.molecularOxygenColor.blue / 255.0,
-    );
-    this.atmosphereMaterial.uniforms.molecularOxygenCutOff.value = auroraParameters.molecularOxygenCutOff;
-    this.atmosphereMaterial.uniforms.molecularOxygenIntensity.value = auroraParameters.molecularOxygenIntensity;
-
-    this.atmosphereMaterial.uniforms.atomicOxygenColor.value = new THREE.Vector3(
-      auroraParameters.atomicOxygenColor.red / 255.0,
-      auroraParameters.atomicOxygenColor.green / 255.0,
-      auroraParameters.atomicOxygenColor.blue / 255.0,
-    );
-    this.atmosphereMaterial.uniforms.atomicOxygenCutOff.value = auroraParameters.atomicOxygenCutOff;
-    this.atmosphereMaterial.uniforms.atomicOxygenIntensity.value = auroraParameters.atomicOxygenIntensity;
-
-    //Number of raymarching steps
-    this.atmosphereMaterial.uniforms.numberOfAuroraRaymarchingSteps.value = auroraParameters.raymarchSteps;
-    this.atmosphereMaterial.uniforms.auroraCutoffDistance.value = auroraParameters.cutoffDistance;
+  if(assetManager.data.skyMilkyWay.milkyWayEnabled){
+    this.atmosphereMaterial.uniforms.milkyWayIntensity.value = assetManager.data.skyMilkyWay.milkyWayIntensity;
   }
 
   if(assetManager.hasLoadedImages){
     this.atmosphereMaterial.uniforms.starColorMap.value = assetManager.images.starImages.starColorMap;
+
+    if(assetManager.data.skyMilkyWay.milkyWayEnabled){
+      this.atmosphereMaterial.uniforms.milkyWayEmissionMap.value = assetManager.images.milkyWayImages.milkyWayEmissionMap;
+      this.atmosphereMaterial.uniforms.milkyWayAbsorptionMap.value = assetManager.images.milkyWayImages.milkyWayAbsorptionMap;
+    }
   }
 
   //Attach the material to our geometry
@@ -7162,12 +12504,35 @@ StarrySky.Renderers.AtmosphereRenderer = function(skyDirector){
     uniforms.scatteringMoonIntensity.value = skyState.moon.intensity * atmosphericParameters.lunarMaxIntensity / 29.0;
     uniforms.blueNoiseTexture.value = assetManager.images.blueNoiseImages[skyDirector.randomBlueNoiseTexture];
 
-    const lightingManager = skyDirector.lightingManager;
-    if(assetManager.data.skyCloud.cloudsEnabled){
-      uniforms.cloudTime.value = assetManager.data.skyCloud.startSeed + t;
-      if(assetManager && assetManager.data.skyCloud.cloudsEnabled && lightingManager){
-        uniforms.ambientLightPY.value = scratchColor.copy(lightingManager.yAxisHemisphericalLight.color).multiplyScalar(lightingManager.yAxisHemisphericalLight.intensity);
+    //The halo tags can be changed while the sky runs, so the gains are rebuilt every frame.
+    //The ice cloud amount scales every halo: no ice in the sky, nothing to turn the light.
+    const haloData = assetManager.data.skyHalos;
+    if(haloData.halosEnabled){
+      const haloScale = haloData.radianceScale * haloData.intensity * haloData.iceCloud;
+      const crystals = StarrySky.HaloCrystals.resolve(haloData);
+      uniforms.sunHaloGains.value.set(crystals.sun[0], crystals.sun[1], crystals.sun[2]).multiplyScalar(haloScale * haloData.sunIntensity);
+      uniforms.moonHaloGains.value.set(crystals.moon[0], crystals.moon[1], crystals.moon[2]).multiplyScalar(haloScale * haloData.moonIntensity);
+
+      //The sun and moon quads re-render the sky, so they draw the halos too, or they would
+      //paint a halo-less patch over the one behind them. They share this frame's values.
+      const quadMaterials = [skyDirector.renderers.sunRenderer?.baseSunMaterial, skyDirector.renderers.moonRenderer?.moonMaterial];
+      for(let i = 0; i < quadMaterials.length; ++i){
+        const quadUniforms = quadMaterials[i]?.uniforms;
+        if(quadUniforms?.haloMaps !== undefined){
+          quadUniforms.haloMaps.value = uniforms.haloMaps.value;
+          quadUniforms.sunHaloGains.value = uniforms.sunHaloGains.value;
+          quadUniforms.moonHaloGains.value = uniforms.moonHaloGains.value;
+        }
       }
+    }
+
+    //CloudRenderer and AuroraRenderer tick first and ping-pong their targets, so
+    //take this frame's maps.
+    if(assetManager.data.skyCloud.cloudsEnabled){
+      uniforms.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap;
+    }
+    if(assetManager.data.skyAurora.auroraEnabled){
+      uniforms.auroraMap.value = skyDirector.renderers.auroraRenderer.auroraMap;
     }
   }
 
@@ -7195,26 +12560,13 @@ StarrySky.Renderers.AtmosphereRenderer = function(skyDirector){
     //Connect up our images once they have all finished loading
     if(assetManager.hasLoadedImages){
       uniforms.starHashCubemap.value = assetManager.images.starImages.starHashCubemap;
-      uniforms.dimStarData.value = skyDirector.stellarLUTLibrary.dimStarDataMap;
-      uniforms.medStarData.value = skyDirector.stellarLUTLibrary.medStarDataMap;
-      uniforms.brightStarData.value = skyDirector.stellarLUTLibrary.brightStarDataMap;
+      uniforms.starData.value = skyDirector.stellarLUTLibrary.starDataArray;
+      if(assetManager.data.skyHalos.halosEnabled){
+        uniforms.haloMaps.value = assetManager.images.haloImages.haloMaps;
+      }
       uniforms.latitude.value = assetManager.data.skyLocationData.latitude * (Math.PI / 180.0);
       uniforms.cameraHeight.value = assetManager.data.skyAtmosphericParameters.cameraHeight;
-      if(assetManager.data.skyAurora.auroraEnabled){
-        uniforms.auroraSampler.value =  assetManager.images.auroraImages[0];
-      }
 
-      if(assetManager.data.skyCloud.cloudsEnabled){
-        const cloudParams = assetManager.data.skyCloud;
-        uniforms.cloudCoverage.value = cloudParams.coverage;
-        uniforms.cloudVelocity.value = cloudParams.velocity;
-        uniforms.cloudStartHeight.value = cloudParams.startHeight;
-        uniforms.cloudEndHeight.value = cloudParams.endHeight;
-        uniforms.numberOfCloudMarchSteps.value = (cloudParams.numberOfRayMarchSteps + 0.0);
-        uniforms.cloudFadeOutStartPercent.value = cloudParams.fadeOutStartPercent;
-        uniforms.cloudFadeInEndPercent.value = cloudParams.fadeInEndPercent;
-        uniforms.cloudCutoffDistance.value = cloudParams.cutoffDistance;
-      }
       assetsNotReadyYet = false;
 
       //Proceed with the first tick
@@ -7234,8 +12586,9 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
 	const atmosphereLUTLibrary = skyDirector.atmosphereLUTLibrary;
 	const atmosphericParameters = assetManager.data.skyAtmosphericParameters;
 	const skyState = skyDirector.skyState;
-  const scratchColor = new THREE.Color();
-	const RENDER_TARGET_SIZE = 256;
+	//Sized by SkyDirector from the sun's angular diameter and the camera FOV, so that a
+	//sun blown up to a cinematic size gets a texture to match instead of a stretched 256.
+	const RENDER_TARGET_SIZE = skyDirector.sunRendererSize;
   const RADIUS_OF_SKY = 5000.0;
   const DEG_2_RAD = 0.017453292519943295769236907684886;
   const moonAngularRadiusInRadians = atmosphericParameters.moonAngularDiameter * DEG_2_RAD * 0.5;
@@ -7266,13 +12619,19 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 	const outputRenderTarget = new THREE.WebGLRenderTarget(RENDER_TARGET_SIZE, RENDER_TARGET_SIZE);
+  //The target is deliberately supersampled against the screen, so it is minified on the
+  //way out and needs the mip chain and anisotropy to resolve cleanly -- the quad is
+  //rolled by the parallactic angle, which is exactly the off axis case anisotropic
+  //filtering exists for.
   outputRenderTarget.texture.minFilter = THREE.LinearMipmapLinearFilter;
   outputRenderTarget.texture.magFilter = THREE.LinearFilter;
-	outputRenderTarget.texture.format = THREE.RGBAFormat;
+  outputRenderTarget.texture.format = THREE.RGBAFormat;
   outputRenderTarget.texture.type = THREE.FloatType;
   outputRenderTarget.texture.generateMipmaps = true;
   outputRenderTarget.texture.anisotropy = 4;
-  outputRenderTarget.samples = 8;
+  //No MSAA here -- see the note in MoonRenderer. A full target quad has no primitive
+  //edges to antialias, so the samples were pure cost.
+  outputRenderTarget.samples = 0;
 	const composer = new THREE.EffectComposer(renderer, outputRenderTarget);
 	composer.renderToScreen = false;
 
@@ -7282,7 +12641,9 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
       false, //moon pass
       false, //metering pass
       false,  //aurora enabled
-      assetManager.data.skyCloud.cloudsEnabled  //clouds enabled
+      assetManager.data.skyCloud.cloudsEnabled,  //clouds enabled
+      false,  //milky way enabled
+      assetManager.data.skyHalos.halosEnabled  //halos enabled
     ))),
     vertexShader: StarrySky.Materials.Sun.baseSunPartial.vertexShader,
     fragmentShader: StarrySky.Materials.Atmosphere.atmosphereShader.fragmentShader(
@@ -7296,17 +12657,17 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
       false, //Moon Code
       false, //Metering Code
       false, //aurora enabled
-			assetManager.data.skyCloud.cloudsEnabled  //clouds enabled
+			assetManager.data.skyCloud.cloudsEnabled,  //clouds enabled
+      false, //milky way enabled
+      assetManager.data.skyHalos.halosEnabled ? assetManager.data.skyHalos.atlas : false  //halo atlas layout
     ),
   });
+  this.baseSunMaterial = baseSunMaterial;
   baseSunMaterial.uniforms.radiusOfSunPlane.value = radiusOfSunPlane;
   baseSunMaterial.uniforms.rayleighInscatteringSum.value = atmosphereLUTLibrary.rayleighScatteringSum;
   baseSunMaterial.uniforms.mieInscatteringSum.value = atmosphereLUTLibrary.mieScatteringSum;
   baseSunMaterial.uniforms.transmittance.value = atmosphereLUTLibrary.transmittance;
 	baseSunMaterial.uniforms.cameraPosition.value = new THREE.Vector3(0.0);
-	if(assetManager.data.skyCloud.cloudsEnabled){
-    baseSunMaterial.uniforms.cloudLUTs.value = skyDirector.cloudLUTLibrary.repeating3DCloudNoiseTextures;
-  }
   baseSunMaterial.defines.resolution = 'vec2( ' + RENDER_TARGET_SIZE + ', ' + RENDER_TARGET_SIZE + " )";
 	const renderBufferMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -7323,6 +12684,25 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
     this.bloomPass.threshold = sunBloomDataRef.threshold;
     this.bloomPass.strength = sunBloomDataRef.strength;
     this.bloomPass.radius = sunBloomDataRef.radius;
+    //Hot-edged bloom: mip weights fall off roughly geometrically (a tight, bright
+    //glow with a quickly fading halo rather than a flat haze), and the tint
+    //saturates fast, going white core -> yellow -> orange -> deep orange. Each
+    //wider mip is multiplied by its own tint.
+    this.bloomPass.bloomFactors = [1.0, 0.55, 0.3, 0.16, 0.08];
+    //Bloom is a small, constant fraction of the sun's radiance (glare). It is always there,
+    //but a bright daytime sky masks it; as the sky dims (eclipse, dusk) it shows through.
+    //So we keep the strength low and unclamped (maxEnergy is left off) and let the sky do the work.
+    //These are the sunset (fully warm) tints; the live tints are blended from white
+    //towards them each frame by how low the sun is, so the halo hugging a bright
+    //midday disc doesn't read as an orange ring.
+    this.warmBloomTints = [
+      new THREE.Vector3(1.0, 1.0, 1.0),
+      new THREE.Vector3(1.0, 0.92, 0.75),
+      new THREE.Vector3(1.0, 0.76, 0.48),
+      new THREE.Vector3(1.0, 0.58, 0.28),
+      new THREE.Vector3(1.0, 0.45, 0.15)
+    ];
+    this.bloomPass.bloomTintColors = this.warmBloomTints.map(function(tint){return tint.clone();});
     composer.addPass(this.bloomPass);
   }
 
@@ -7334,6 +12714,14 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
   });
 	outputMaterial.defines.resolution = 'vec2( ' + RENDER_TARGET_SIZE + ', ' + RENDER_TARGET_SIZE + " )";
 	outputMaterial.defines.HDR_INPUT = '';
+	outputMaterial.defines.SUN_ADDITIVE = '';
+	//Add the sun's light to the sky: out = sky + src.rgb (premultiplied)
+	outputMaterial.blending = THREE.CustomBlending;
+	outputMaterial.blendEquation = THREE.AddEquation;
+	outputMaterial.blendSrc = THREE.OneFactor;
+	outputMaterial.blendDst = THREE.OneFactor;
+	outputMaterial.blendSrcAlpha = THREE.OneFactor;
+	outputMaterial.blendDstAlpha = THREE.OneFactor;
   this.sunMesh = new THREE.Mesh(this.geometry, outputMaterial);
   outputMaterial.castShadow = false;
   outputMaterial.fog = false;
@@ -7378,18 +12766,19 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
     baseSunMaterial.uniforms.localSiderealTime.value = skyState.LSRT;
     baseSunMaterial.uniforms.moonRadius.value = skyState.moon.scale * baseRadiusOfTheMoon;
 
-		const lightingManager = skyDirector.lightingManager;
 		if(assetManager.data.skyCloud.cloudsEnabled){
-      baseSunMaterial.uniforms.cloudTime.value = assetManager.data.skyCloud.startSeed + t;
-      if(assetManager && assetManager.data.skyCloud.cloudsEnabled && lightingManager){
-        baseSunMaterial.uniforms.ambientLightPY.value = scratchColor.copy(lightingManager.yAxisHemisphericalLight.color).multiplyScalar(lightingManager.yAxisHemisphericalLight.intensity);
-      }
+      baseSunMaterial.uniforms.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap;
     }
 
     //Sun bloom: lower threshold near horizon (sun dimmer due to extinction ->
     //easier to exceed -> bigger bloom at sunset). Range: half threshold at the
     //horizon, full threshold at zenith.
     if(sunBloomDataRef.bloomEnabled){
+      this.bloomPass.skipRender = skyState.sun.horizonFade <= 0.0;
+      const sunWarmth = 1.0 - THREE.MathUtils.smoothstep(skyState.sun.position.y, 0.05, 1.25);
+      for(let i = 0; i < this.warmBloomTints.length; ++i){
+        this.bloomPass.bloomTintColors[i].set(1.0, 1.0, 1.0).lerp(this.warmBloomTints[i], sunWarmth);
+      }
       this.bloomPass.threshold = sunBloomDataRef.threshold * (0.5 + 0.5 * skyState.sun.horizonFade);
     }
 
@@ -7422,17 +12811,6 @@ StarrySky.Renderers.SunRenderer = function(skyDirector){
 	    //Image of the solar corona for our solar ecclipse
 	    baseSunMaterial.uniforms.solarEclipseMap.value = assetManager.images.solarEclipseImage;
 
-			if(assetManager.data.skyCloud.cloudsEnabled){
-				const cloudParams = assetManager.data.skyCloud;
-				baseSunMaterial.uniforms.cloudCoverage.value = cloudParams.coverage;
-        baseSunMaterial.uniforms.cloudVelocity.value = cloudParams.velocity;
-        baseSunMaterial.uniforms.cloudStartHeight.value = cloudParams.startHeight;
-        baseSunMaterial.uniforms.cloudEndHeight.value = cloudParams.endHeight;
-        baseSunMaterial.uniforms.numberOfCloudMarchSteps.value = (cloudParams.numberOfRayMarchSteps + 0.0);
-				baseSunMaterial.uniforms.cloudFadeOutStartPercent.value = cloudParams.fadeOutStartPercent;
-        baseSunMaterial.uniforms.cloudFadeInEndPercent.value = cloudParams.fadeInEndPercent;
-        baseSunMaterial.uniforms.cloudCutoffDistance.value = cloudParams.cutoffDistance;
-			}
 			assetsNotReadyYet = false;
 
 			//Proceed with the first tick
@@ -7452,8 +12830,9 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
 	const assetManager = skyDirector.assetManager;
 	const atmosphereLUTLibrary = skyDirector.atmosphereLUTLibrary;
 	const skyState = skyDirector.skyState;
-  const scratchColor = new THREE.Color();
-  const RENDER_TARGET_SIZE = 512;
+  //Sized by SkyDirector from the moon's angular diameter and the camera FOV, so that a
+  //moon blown up to a cinematic size gets a texture to match instead of a stretched 512.
+  const RENDER_TARGET_SIZE = skyDirector.moonRendererSize;
   const RADIUS_OF_SKY = 5000.0;
   const DEG_2_RAD = 0.017453292519943295769236907684886;
   const sunAngularRadiusInRadians = assetManager.data.skyAtmosphericParameters.sunAngularDiameter * DEG_2_RAD * 0.5;
@@ -7469,13 +12848,21 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const outputRenderTarget = new THREE.WebGLRenderTarget(RENDER_TARGET_SIZE, RENDER_TARGET_SIZE);
+  //The target is deliberately supersampled against the screen, so it is minified on the
+  //way out and needs the mip chain and anisotropy to resolve cleanly -- the quad is
+  //rolled by the parallactic angle, which is exactly the off axis case anisotropic
+  //filtering exists for.
   outputRenderTarget.texture.minFilter = THREE.LinearMipmapLinearFilter;
   outputRenderTarget.texture.magFilter = THREE.LinearFilter;
   outputRenderTarget.texture.format = THREE.RGBAFormat;
   outputRenderTarget.texture.type = THREE.FloatType;
   outputRenderTarget.texture.generateMipmaps = true;
   outputRenderTarget.texture.anisotropy = 4;
-  outputRenderTarget.samples = 8;
+  //No MSAA here. The only thing drawn into this target is a quad that covers the target
+  //exactly, so there are no primitive edges for multisampling to find -- it just multiplied
+  //the cost of every texel. The moon's limb is a texture alpha edge, and resolution is what
+  //sharpens that.
+  outputRenderTarget.samples = 0;
   const composer = new THREE.EffectComposer(renderer, outputRenderTarget);
   composer.renderToScreen = false;
 
@@ -7488,7 +12875,6 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
 		return skyState.moon.position;
 	};
 
-  const auroraParameters = assetManager.data.skyAurora;
   const atmosphericParameters = assetManager.data.skyAtmosphericParameters;
   const moonMaterial = new THREE.ShaderMaterial({
     uniforms: JSON.parse(JSON.stringify(StarrySky.Materials.Atmosphere.atmosphereShader.uniforms(
@@ -7496,7 +12882,9 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
       true,
       false,
       assetManager.data.skyAurora.auroraEnabled,
-      assetManager.data.skyCloud.cloudsEnabled
+      assetManager.data.skyCloud.cloudsEnabled,
+      assetManager.data.skyMilkyWay.milkyWayEnabled,
+      assetManager.data.skyHalos.halosEnabled
     ))),
     vertexShader: StarrySky.Materials.Moon.baseMoonPartial.vertexShader,
     fragmentShader: StarrySky.Materials.Atmosphere.atmosphereShader.fragmentShader(
@@ -7510,40 +12898,14 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
       StarrySky.Materials.Moon.baseMoonPartial.fragmentShader(this.moonAngularRadiusInRadians),
       false, //Metering Code
       assetManager.data.skyAurora.auroraEnabled, //aurora enabled
-      assetManager.data.skyCloud.cloudsEnabled  //clouds enabled
+      assetManager.data.skyCloud.cloudsEnabled,  //clouds enabled
+      assetManager.data.skyMilkyWay.milkyWayEnabled,  //milky way enabled
+      assetManager.data.skyHalos.halosEnabled ? assetManager.data.skyHalos.atlas : false  //halo atlas layout
     )
   });
-  if(assetManager.data.skyCloud.cloudsEnabled){
-    moonMaterial.uniforms.cloudLUTs.value = skyDirector.cloudLUTLibrary.repeating3DCloudNoiseTextures;
-  }
-  if(assetManager.data.skyAurora.auroraEnabled){
-    moonMaterial.uniforms.nitrogenColor.value = new THREE.Vector3(
-      auroraParameters.nitrogenColor.red / 255.0,
-      auroraParameters.nitrogenColor.green / 255.0,
-      auroraParameters.nitrogenColor.blue / 255.0,
-    );
-    moonMaterial.uniforms.nitrogenCutOff.value = auroraParameters.nitrogenCutOff;
-    moonMaterial.uniforms.nitrogenIntensity.value = auroraParameters.nitrogenIntensity;
 
-    moonMaterial.uniforms.molecularOxygenColor.value = new THREE.Vector3(
-      auroraParameters.molecularOxygenColor.red / 255.0,
-      auroraParameters.molecularOxygenColor.green / 255.0,
-      auroraParameters.molecularOxygenColor.blue / 255.0,
-    );
-    moonMaterial.uniforms.molecularOxygenCutOff.value = auroraParameters.molecularOxygenCutOff;
-    moonMaterial.uniforms.molecularOxygenIntensity.value = auroraParameters.molecularOxygenIntensity;
-
-    moonMaterial.uniforms.atomicOxygenColor.value = new THREE.Vector3(
-      auroraParameters.atomicOxygenColor.red / 255.0,
-      auroraParameters.atomicOxygenColor.green / 255.0,
-      auroraParameters.atomicOxygenColor.blue / 255.0,
-    );
-    moonMaterial.uniforms.atomicOxygenCutOff.value = auroraParameters.atomicOxygenCutOff;
-    moonMaterial.uniforms.atomicOxygenIntensity.value = auroraParameters.atomicOxygenIntensity;
-
-    //Number of raymarching steps
-    moonMaterial.uniforms.numberOfAuroraRaymarchingSteps.value = auroraParameters.raymarchSteps;
-    moonMaterial.uniforms.auroraCutoffDistance.value = auroraParameters.cutoffDistance;
+  if(assetManager.data.skyMilkyWay.milkyWayEnabled){
+    moonMaterial.uniforms.milkyWayIntensity.value = assetManager.data.skyMilkyWay.milkyWayIntensity;
   }
 
   //Attach the material to our geometry
@@ -7565,15 +12927,16 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
 
   //If our images have finished loading, update our uniforms
   if(assetManager.hasLoadedImages){
-    const moonTextures = ['moonDiffuseMap', 'moonNormalMap', 'moonRoughnessMap', 'moonApertureSizeMap', 'moonApertureOrientationMap'];
-    for(let i = 0; i < moonTextures.length; ++i){
-      const moonTextureProperty = moonTextures[i];
-      moonMaterial.uniforms[moonTextureProperty].value = assetManager.images[moonTextureProperty];
-    }
+    moonMaterial.uniforms.moonMaps.value = assetManager.images.moonImages.moonMaps;
 
     moonMaterial.uniforms.starColorMap.value = assetManager.images.starImages.starColorMap;
     if(assetManager.images.eclipseShadowLUTImage){
       moonMaterial.uniforms.eclipseShadowLUT.value = assetManager.images.eclipseShadowLUTImage;
+    }
+
+    if(assetManager.data.skyMilkyWay.milkyWayEnabled){
+      moonMaterial.uniforms.milkyWayEmissionMap.value = assetManager.images.milkyWayImages.milkyWayEmissionMap;
+      moonMaterial.uniforms.milkyWayAbsorptionMap.value = assetManager.images.milkyWayImages.milkyWayAbsorptionMap;
     }
   }
 
@@ -7655,16 +13018,16 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
     const blueNoiseTextureRef = assetManager.images.blueNoiseImages[skyDirector.randomBlueNoiseTexture];
     moonMaterial.uniforms.blueNoiseTexture.value = blueNoiseTextureRef;
 
-    const lightingManager = skyDirector.lightingManager;
     if(assetManager.data.skyCloud.cloudsEnabled){
-      moonMaterial.uniforms.cloudTime.value = assetManager.data.skyCloud.startSeed + t;
-      if(assetManager && assetManager.data.skyCloud.cloudsEnabled && lightingManager){
-        moonMaterial.uniforms.ambientLightPY.value = scratchColor.copy(lightingManager.yAxisHemisphericalLight.color).multiplyScalar(lightingManager.yAxisHemisphericalLight.intensity);
-      }
+      moonMaterial.uniforms.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap;
+    }
+    if(assetManager.data.skyAurora.auroraEnabled){
+      moonMaterial.uniforms.auroraMap.value = skyDirector.renderers.auroraRenderer.auroraMap;
     }
 
     //Update our bloom threshold so we don't bloom the moon during the day
     if(moonBloomDataRef.bloomEnabled){
+      this.bloomPass.skipRender = skyState.moon.horizonFade <= 0.0;
       this.bloomPass.threshold = 1.5 - 0.65 * Math.max(skyDirector.exposureVariables.starsExposure, 0.0) / 3.4;
     }
 
@@ -7703,36 +13066,16 @@ StarrySky.Renderers.MoonRenderer = function(skyDirector){
     //Connect up our images once they have all finished loading
     if(assetManager.hasLoadedImages){
       //Moon Textures
-      for(let [property, value] of Object.entries(assetManager.images.moonImages)){
-        moonMaterial.uniforms[property].value = value;
-      }
+      moonMaterial.uniforms.moonMaps.value = assetManager.images.moonImages.moonMaps;
 
       //Update our star data
       moonMaterial.uniforms.latitude.value = assetManager.data.skyLocationData.latitude * (Math.PI / 180.0);
       moonMaterial.uniforms.starHashCubemap.value = assetManager.images.starImages.starHashCubemap;
-      moonMaterial.uniforms.dimStarData.value = skyDirector.stellarLUTLibrary.dimStarDataMap;
-      moonMaterial.uniforms.medStarData.value = skyDirector.stellarLUTLibrary.medStarDataMap;
-      moonMaterial.uniforms.brightStarData.value = skyDirector.stellarLUTLibrary.brightStarDataMap;
+      moonMaterial.uniforms.starData.value = skyDirector.stellarLUTLibrary.starDataArray;
 
       //Update sky parameters
       moonMaterial.uniforms.cameraHeight.value = assetManager.data.skyAtmosphericParameters.cameraHeight;
 
-      if(assetManager.data.skyAurora.auroraEnabled){
-        moonMaterial.uniforms.auroraSampler.value =  assetManager.images.auroraImages[0];
-      }
-
-      if(assetManager.data.skyCloud.cloudsEnabled){
-        const cloudParams = assetManager.data.skyCloud;
-
-        moonMaterial.uniforms.cloudCoverage.value = cloudParams.coverage;
-        moonMaterial.uniforms.cloudVelocity.value = cloudParams.velocity;
-        moonMaterial.uniforms.cloudStartHeight.value = cloudParams.startHeight;
-        moonMaterial.uniforms.cloudEndHeight.value = cloudParams.endHeight;
-        moonMaterial.uniforms.numberOfCloudMarchSteps.value = (cloudParams.numberOfRayMarchSteps + 0.0);
-        moonMaterial.uniforms.cloudFadeOutStartPercent.value = cloudParams.fadeOutStartPercent;
-        moonMaterial.uniforms.cloudFadeInEndPercent.value = cloudParams.fadeInEndPercent;
-        moonMaterial.uniforms.cloudCutoffDistance.value = cloudParams.cutoffDistance;
-      }
       assetsNotReadyYet = false;
 
       //Proceed with the first tick
@@ -7756,7 +13099,6 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
   this.meteringSurveyTextureSize = 64;
 
   const assetManager = skyDirector.assetManager;
-  const auroraParameters = assetManager.data.skyAurora;
   const atmosphericParameters = assetManager.data.skyAtmosphericParameters;
   this.meteringSurveyRenderer = new THREE.StarrySkyComputationRenderer(this.meteringSurveyTextureSize, this.meteringSurveyTextureSize, this.renderer);
   this.meteringSurveyTexture = this.meteringSurveyRenderer.createTexture();
@@ -7771,7 +13113,12 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
       false, //sun code
       false, //moon code
       true, //metering code
-      assetManager.data.skyAurora.auroraEnabled,  //aurora enabled
+      //The aurora is left out of the metering: the eye's night adaptation follows
+      //the dark sky and the land, not the aurora, and metering it turned the
+      //exposure down as a storm grew and cancelled most of the brightening that
+      //<sky-aurora-activity> asks for. (v1 never reached the meter either -- its
+      //cutoff distance was never set here, so its march was zero length.)
+      false,  //aurora enabled
       false
     ),
     this.meteringSurveyTexture
@@ -7782,7 +13129,7 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
     false,
     false,
     true,
-    assetManager.data.skyAurora.auroraEnabled,
+    false, //aurora enabled, see above
     false)));
   this.meteringSurveyVar.material.uniforms.rayleighInscatteringSum.value = skyDirector.atmosphereLUTLibrary.rayleighScatteringSum;
   this.meteringSurveyVar.material.uniforms.mieInscatteringSum.value = skyDirector.atmosphereLUTLibrary.mieScatteringSum;
@@ -7790,34 +13137,6 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
   this.meteringSurveyVar.material.uniforms.latitude.value = skyDirector.assetManager.data.skyLocationData.latitude * (Math.PI / 180.0);
   this.meteringSurveyVar.material.uniforms.moonLightColor.value = skyDirector.skyState.moon.lightingModifier;
   this.meteringSurveyVar.material.uniforms.cameraHeight.value = skyDirector.assetManager.data.skyAtmosphericParameters.cameraHeight;
-  if(assetManager.data.skyAurora.auroraEnabled){
-    this.meteringSurveyVar.material.uniforms.nitrogenColor.value = new THREE.Vector3(
-      auroraParameters.nitrogenColor.red / 255.0,
-      auroraParameters.nitrogenColor.green / 255.0,
-      auroraParameters.nitrogenColor.blue / 255.0,
-    );
-    this.meteringSurveyVar.material.uniforms.nitrogenCutOff.value = auroraParameters.nitrogenCutOff;
-    this.meteringSurveyVar.material.uniforms.nitrogenIntensity.value = auroraParameters.nitrogenIntensity;
-
-    this.meteringSurveyVar.material.uniforms.molecularOxygenColor.value = new THREE.Vector3(
-      auroraParameters.molecularOxygenColor.red / 255.0,
-      auroraParameters.molecularOxygenColor.green / 255.0,
-      auroraParameters.molecularOxygenColor.blue / 255.0,
-    );
-    this.meteringSurveyVar.material.uniforms.molecularOxygenCutOff.value = auroraParameters.molecularOxygenCutOff;
-    this.meteringSurveyVar.material.uniforms.molecularOxygenIntensity.value = auroraParameters.molecularOxygenIntensity;
-
-    this.meteringSurveyVar.material.uniforms.atomicOxygenColor.value = new THREE.Vector3(
-      auroraParameters.atomicOxygenColor.red / 255.0,
-      auroraParameters.atomicOxygenColor.green / 255.0,
-      auroraParameters.atomicOxygenColor.blue / 255.0,
-    );
-    this.meteringSurveyVar.material.uniforms.atomicOxygenCutOff.value = auroraParameters.atomicOxygenCutOff;
-    this.meteringSurveyVar.material.uniforms.atomicOxygenIntensity.value = auroraParameters.atomicOxygenIntensity;
-
-    //Number of raymarching steps
-    this.meteringSurveyVar.material.uniforms.numberOfAuroraRaymarchingSteps.value = auroraParameters.raymarchSteps;
-  }
 
   this.meteringSurveyVar.format = THREE.RGBAFormat;
   this.meteringSurveyVar.minFilter = THREE.NearestFilter;
@@ -7849,9 +13168,6 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
     uniforms.scatteringMoonIntensity.value = skyState.moon.intensity * atmosphericParameters.lunarMaxIntensity / 29.0;
     uniforms.moonLuminosity.value = skyState.moon.luminosity;
     uniforms.starsExposure.value = skyDirector.exposureVariables.starsExposure;
-    if(assetManager.data.skyAurora.auroraEnabled){
-      uniforms.auroraSampler.value =  skyDirector?.assetManager.images.auroraImages[0];
-    }
     const blueNoiseTextureRef = skyDirector.assetManager.images.blueNoiseImages[skyDirector.randomBlueNoiseTexture];
     uniforms.blueNoiseTexture.value = blueNoiseTextureRef;
     self.meteringSurveyRenderer.compute();
@@ -7859,6 +13175,262 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
     return skyRenderTarget;
   }
 }
+
+//The sky's lighting of the world beneath it, published for anything that draws that
+//world. Today that is the clouds' shadow on the ground (CloudRenderer bakes it), the
+//clouds themselves for anything that reflects the sky, and the colour they give the
+//sky light; the aerial perspective volume with its god rays will join it here.
+//
+//The contract, for a-faraway-land, a-water and anything else:
+//  StarrySky.worldLighting = {version, features, uniforms, cloudSkyTint}
+//    cloudSkyTint  [r, g, b], live: the mean sky light with the clouds over the mean of
+//               the clear sky. Multiply anything built from a CLEAR sky model by it (the
+//               sky's own hemisphere lights already are, see LightingManager). 1 without clouds.
+//    uniforms   live uniform objects. Splice them into a material BY REFERENCE
+//               (material.uniforms.starryX = worldLighting.uniforms.starryX), never
+//               through UniformsUtils.merge or clone, which would freeze them.
+//  THREE.ShaderChunk.starry_world_lighting_pars
+//               the GLSL (starry-world-lighting-pars.glsl): #include it and call
+//               starryCloudDominantShadow(worldPosition) and friends, and
+//               starryCloudySkyRadiance(direction, clearSky) for a reflection.
+//  document event 'starry-sky-world-lighting-ready', detail.worldLighting, once the
+//               first shadows are baked. StarrySky.worldLighting exists before then,
+//               with the shadows switched off, so a reader may wire up early.
+//
+//Three's own lit materials (standard, physical, phong, lambert, toon) are patched
+//here, so A-Frame primitives and loaded models take the shadows with no help. A
+//material opts out with material.userData.starryWorldLighting = false. The patch
+//goes into the stock chunks behind #ifdef STARRY_WORLD_LIGHTING, so a shader that
+//builds its own lighting from those chunks (a-faraway-land's objects do) inherits it,
+//and only shaders that carry the uniforms ever compile it.
+StarrySky.Renderers.WorldLightingRenderer = function(skyDirector){
+  const WORLD_LIGHTING_VERSION = 1;
+  //Frames between sweeps of the scene for newly added stock materials.
+  //EVERY FRAME, on purpose. The patch adds a define, which is a different program, so a
+  //material the sweep has not reached yet is compiled once WITHOUT it, drawn, and compiled
+  //again when the sweep gets there. At 30 frames apart that was one wasted compile for nearly
+  //every material that streamed in after the first sweep (an object's whole GLB, a LOD
+  //level, a clone). Sweeping each frame patches it before its first draw instead. The sweep
+  //is cheap: one traversal and a WeakSet lookup per material, 0.025 ms over a 739-node
+  //a-faraway-land world (headless Firefox, 2026-12-07).
+  const MATERIAL_SWEEP_INTERVAL = 1;
+  const PATCH_DEFINE = 'STARRY_WORLD_LIGHTING';
+  const LIGHT_ANCHOR = 'getDirectionalLightInfo( directionalLight, directLight );';
+
+  const skyState = skyDirector.skyState;
+  const atmosphericParameters = skyDirector.assetManager.data.skyAtmosphericParameters;
+
+  //Until the first bake, and whenever there are no clouds, the shadow map is a single
+  //lit texel in each layer, so every reader can compile and bind it unconditionally.
+  const unshadowed = new THREE.DataArrayTexture(new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255]), 1, 1, 2);
+  unshadowed.format = THREE.RGBAFormat;
+  unshadowed.type = THREE.UnsignedByteType;
+  unshadowed.colorSpace = THREE.NoColorSpace;
+  unshadowed.needsUpdate = true;
+  //And the cloud map, until there is one: one empty texel, no clouds.
+  const cloudless = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+  cloudless.colorSpace = THREE.NoColorSpace;
+  cloudless.needsUpdate = true;
+
+  const uniforms = {
+    starryCloudShadowMap: {value: unshadowed},
+    starryCloudShadowCascades: {value: [new THREE.Vector4(0.0, 0.0, 1.0, 1.0), new THREE.Vector4(0.0, 0.0, 1.0, 1.0)]},
+    starryCloudShadowCentre: {value: new THREE.Vector2()},
+    starryCloudShadowPlaneHeight: {value: 0.0},
+    starryCloudShadowFade: {value: new THREE.Vector2(0.0, 1.0)},
+    starryCloudShadowOn: {value: 0.0},
+    starryCloudObserverRadius: {value: (atmosphericParameters.radiusOfEarth + atmosphericParameters.cameraHeight) * 1000.0},
+    starrySkyCameraPosition: {value: new THREE.Vector3()},
+    starrySunDirection: {value: new THREE.Vector3(0.0, 1.0, 0.0)},
+    starryMoonDirection: {value: new THREE.Vector3(0.0, -1.0, 0.0)},
+    starryLightDirectionWorld: {value: new THREE.Vector3(0.0, 1.0, 0.0)},
+    starryDominantLightIsMoon: {value: 0.0},
+    //The clouds as the observer sees them, for reflections: CloudRenderer's map.
+    starryCloudSkyMap: {value: cloudless},
+    starryCloudSkyOn: {value: 0.0},
+    //1 once the hemisphere lights carry the clouds' tint (LightingManager), so the
+    //shaders only shade one spot against the deck instead of dimming them again.
+    starryCloudSkyLightTinted: {value: 0.0}
+  };
+  const cloudSkyTint = [1.0, 1.0, 1.0];
+
+  this.worldLighting = {
+    version: WORLD_LIGHTING_VERSION,
+    features: {cloudShadows: false, cloudSky: false, aerialPerspective: false},
+    uniforms: uniforms,
+    cloudSkyTint: cloudSkyTint,
+    //Patch three's lit materials automatically. Set false to patch by hand with
+    //patchMaterial, or not at all.
+    autoPatchMaterials: true,
+    patchMaterial: null
+  };
+  StarrySky.worldLighting = this.worldLighting;
+
+  //The chunks. The light multiply goes right after the anchor, so a shader that
+  //splices its own block in after the same anchor (a-faraway-land's _sunLitChunk)
+  //runs its block first -- its sun magnitude, then its shadows -- and the clouds
+  //multiply whatever that left.
+  THREE.ShaderChunk.starry_world_lighting_pars = StarrySky.Materials.WorldLighting.worldLightingPars.partialFragmentShader;
+  if(THREE.ShaderChunk.lights_pars_begin.indexOf('starry_world_lighting_pars') === -1){
+    THREE.ShaderChunk.lights_pars_begin += [
+      '',
+      '#ifdef ' + PATCH_DEFINE,
+      '#include <starry_world_lighting_pars>',
+      '#endif'
+    ].join('\n');
+  }
+  //Three's lighting, in three places:
+  //  the start of lights_fragment_begin  the clouds over this fragment, sampled once,
+  //                                      and the sky's light in view space
+  //  right after the light anchor        the sky's directional light through them
+  //  the end of lights_fragment_begin    ambient, probe and hemisphere light: the sky
+  //                                      tints its hemispheres with the clouds' mean, so
+  //                                      only this spot against the deck (dimmed outright
+  //                                      where nothing tints them)
+  //  the end of lights_fragment_maps     the environment map, which (captured from the
+  //                                      dome) already has the clouds in it on average:
+  //                                      only this spot against the deck as a whole
+  //vViewPosition is the view space position negated; the view rotation is orthonormal,
+  //so its transpose carries it back into the world.
+  const lightsFragmentBegin = THREE.ShaderChunk.lights_fragment_begin;
+  if(lightsFragmentBegin.indexOf('starryCloudHere') === -1){
+    if(lightsFragmentBegin.indexOf(LIGHT_ANCHOR) === -1){
+      console.warn('A-Starry-Sky: lights_fragment_begin does not look like the r173 chunk, so three materials will not receive cloud shadows.');
+    }
+    else{
+      THREE.ShaderChunk.lights_fragment_begin = [
+        '#ifdef ' + PATCH_DEFINE,
+        'vec3 starryCloudHere = starryCloudDominantShadow(cameraPosition + transpose(mat3(viewMatrix)) * (-vViewPosition));',
+        'vec3 starryLightView = normalize((viewMatrix * vec4(starryLightDirectionWorld, 0.0)).xyz);',
+        '#endif',
+        lightsFragmentBegin.replace(LIGHT_ANCHOR, [
+          LIGHT_ANCHOR,
+          '#ifdef ' + PATCH_DEFINE,
+          'if(dot(directLight.direction, starryLightView) > 0.9999) directLight.color *= starryCloudHere.x;',
+          '#endif'
+        ].join('\n')),
+        '#if defined( ' + PATCH_DEFINE + ' ) && defined( RE_IndirectDiffuse )',
+        'irradiance *= starryCloudSkyVisibilityFrom(starryCloudHere);',
+        '#endif'
+      ].join('\n');
+      THREE.ShaderChunk.lights_fragment_maps += [
+        '',
+        '#ifdef ' + PATCH_DEFINE,
+        '#if defined( RE_IndirectDiffuse )',
+        'iblIrradiance *= starryCloudSkyContrastFrom(starryCloudHere);',
+        '#endif',
+        '#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )',
+        'radiance *= starryCloudSkyContrastFrom(starryCloudHere);',
+        '#endif',
+        '#endif'
+      ].join('\n');
+    }
+  }
+
+  const PATCHABLE = function(material){
+    return material.isMeshStandardMaterial || material.isMeshPhongMaterial ||
+      material.isMeshLambertMaterial || material.isMeshToonMaterial;
+  };
+  //Which materials carry the patch. Not a userData flag: clone() copies userData, and a
+  //clone flagged as patched would be skipped while having neither the hook nor the uniforms.
+  const patchedMaterials = new WeakSet();
+  const patchMaterial = function(material){
+    if(!material || patchedMaterials.has(material) || material.userData.starryWorldLighting === false){
+      return false;
+    }
+    const previousOnBeforeCompile = material.onBeforeCompile;
+    material.onBeforeCompile = function(shader, renderer){
+      previousOnBeforeCompile.call(this, shader, renderer);
+      for(const name in uniforms){
+        shader.uniforms[name] = uniforms[name];
+      }
+    };
+    //The define goes in material.defines, never into the shader text: three keys its program
+    //cache on the defines whatever happens to customProgramCacheKey, which other hooks assign
+    //over (a-faraway-land's ObjectMaterial does). Keyed on a custom key alone, a patched and an
+    //unpatched material could share one program, and the unpatched one would draw with a
+    //sampler it never bound -- three leaves it on unit 0 beside a sampler2D, and the draw fails
+    //validation. clone() and copy() never carry it over, so a clone is drawn clean until the
+    //next sweep patches it too.
+    material.defines = material.defines || {};
+    material.defines[PATCH_DEFINE] = '';
+    patchedMaterials.add(material);
+    material.needsUpdate = true;
+    return true;
+  };
+  this.worldLighting.patchMaterial = patchMaterial;
+
+  const sweepScene = function(){
+    const scene = skyDirector.scene;
+    if(!scene){
+      return;
+    }
+    scene.traverse(function(object){
+      if(!object.isMesh){
+        return;
+      }
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for(let i = 0; i < materials.length; ++i){
+        if(materials[i] && PATCHABLE(materials[i])){
+          patchMaterial(materials[i]);
+        }
+      }
+    });
+  };
+
+  const self = this;
+  let frame = 0;
+  let announced = false;
+  this.tick = function(){
+    const cloudRenderer = skyDirector.renderers.cloudRenderer;
+    const groundShadow = cloudRenderer ? cloudRenderer.groundShadow : null;
+    const shadowsLive = !!(groundShadow && groundShadow.enabled && groundShadow.ready);
+    if(shadowsLive){
+      uniforms.starryCloudShadowMap.value = groundShadow.texture;
+      uniforms.starryCloudShadowCascades.value[0].copy(groundShadow.cascades[0]);
+      uniforms.starryCloudShadowCascades.value[1].copy(groundShadow.cascades[1]);
+      uniforms.starryCloudShadowCentre.value.copy(groundShadow.centre);
+      uniforms.starryCloudShadowPlaneHeight.value = groundShadow.planeHeight;
+      uniforms.starryCloudShadowFade.value.copy(groundShadow.fade);
+      uniforms.starryCloudObserverRadius.value = groundShadow.observerRadius;
+    }
+    uniforms.starryCloudShadowOn.value = shadowsLive ? 1.0 : 0.0;
+    self.worldLighting.features.cloudShadows = shadowsLive;
+
+    //The cloud map ping-pongs, so it is picked up fresh every frame.
+    const cloudSkyLive = !!cloudRenderer;
+    uniforms.starryCloudSkyMap.value = cloudSkyLive ? cloudRenderer.cloudMap : cloudless;
+    uniforms.starryCloudSkyOn.value = cloudSkyLive ? 1.0 : 0.0;
+    self.worldLighting.features.cloudSky = cloudSkyLive;
+    const tintLive = !!(cloudRenderer && cloudRenderer.skyLightTintLive);
+    cloudSkyTint[0] = tintLive ? cloudRenderer.skyLightTint.x : 1.0;
+    cloudSkyTint[1] = tintLive ? cloudRenderer.skyLightTint.y : 1.0;
+    cloudSkyTint[2] = tintLive ? cloudRenderer.skyLightTint.z : 1.0;
+
+    //The same observer the clouds were baked around this frame.
+    uniforms.starrySkyCameraPosition.value.copy(skyDirector.globalCameraPosition);
+    uniforms.starrySunDirection.value.copy(skyState.sun.position);
+    uniforms.starryMoonDirection.value.copy(skyState.moon.position);
+    const lightingManager = skyDirector.lightingManager;
+    if(lightingManager){
+      uniforms.starryLightDirectionWorld.value.copy(lightingManager.dominantLightDirection);
+      uniforms.starryDominantLightIsMoon.value = lightingManager.dominantLightIsSun ? 0.0 : 1.0;
+      uniforms.starryCloudSkyLightTinted.value = lightingManager.cloudSkyLightTinted ? 1.0 : 0.0;
+    }
+
+    if(self.worldLighting.autoPatchMaterials && frame % MATERIAL_SWEEP_INTERVAL === 0){
+      sweepScene();
+    }
+    ++frame;
+
+    if(!announced && (shadowsLive || !(groundShadow && groundShadow.enabled))){
+      announced = true;
+      document.dispatchEvent(new CustomEvent('starry-sky-world-lighting-ready', {
+        detail: {worldLighting: self.worldLighting, skyDirector: skyDirector}
+      }));
+    }
+  };
+};
 
 //The lighting for our scene contains 3 hemispherical lights and 1 directional light
 //with shadows enabled. The shadow enabled directional light is shared between the sun
@@ -7882,7 +13454,23 @@ StarrySky.LightingManager = function(skyDirector){
   shadow.camera.right = directLightingCameraSize;
   shadow.camera.bottom = -directLightingCameraSize;
   shadow.camera.top = directLightingCameraSize;
-  this.sourceLight.target = skyDirector.camera;
+  //The light gets a target of its own, not the camera. three.js reads a directional light's
+  //direction as position - target, so the two must move together: each tick the target is
+  //put on the camera's world position and the light 5000 m from it along the light's
+  //direction (placeSourceLight below). The shadow frustum still follows the camera, and
+  //position - target is the exact direction wherever the camera is. Aiming at the camera
+  //from an origin-centred sphere was off by up to asin(|camera| / 5000), about 36 degrees
+  //at 3 km out, and it swung as the camera moved. The camera's own .position is also
+  //local to its rig, so it can't stand in for a world position either.
+  this.sourceLightTarget = new THREE.Object3D();
+  this.sourceLightTarget.name = 'starry-sky-source-light-target';
+  this.sourceLight.target = this.sourceLightTarget;
+  //Unit vector, world space, pointing from the scene toward the dominant light (sun or moon).
+  this.dominantLightDirection = new THREE.Vector3(0.0, 1.0, 0.0);
+  //Whether that light is the sun, for WorldLightingRenderer to pick the matching
+  //cloud shadow.
+  this.dominantLightIsSun = true;
+  const cameraWorldPosition = new THREE.Vector3();
   this.fogColorVector = new THREE.Color();
   this.xAxisHemisphericalLight = new THREE.HemisphereLight( 0x000000, 0x000000, 1.0);
   this.yAxisHemisphericalLight = new THREE.HemisphereLight( 0x000000, 0x000000, 1.0);
@@ -7900,6 +13488,8 @@ StarrySky.LightingManager = function(skyDirector){
 
   const scene = skyDirector.scene;
   scene.add(this.sourceLight);
+  //In the scene graph so its matrixWorld is updated for the shadow camera's lookAt.
+  scene.add(this.sourceLightTarget);
   scene.add(this.xAxisHemisphericalLight);
   scene.add(this.yAxisHemisphericalLight);
   scene.add(this.zAxisHemisphericalLight);
@@ -7911,6 +13501,12 @@ StarrySky.LightingManager = function(skyDirector){
   StarrySky.Methods.getDominantLightIntensity = function(){
     return self.sourceLight.intensity;
   }
+  //The direction of the directional light, the same one three.js lights the scene with:
+  //a unit world-space vector toward the sun by day and the moon by night. Equal to
+  //normalize(sourceLight.position - sourceLight.target.position). Copies into out when given.
+  StarrySky.Methods.getDominantLightDirection = function(out){
+    return out ? out.copy(self.dominantLightDirection) : self.dominantLightDirection;
+  };
   StarrySky.Methods.getAmbientLights = function(){
     return {
       x: self.xAxisHemisphericalLight,
@@ -8236,9 +13832,57 @@ StarrySky.LightingManager = function(skyDirector){
   const cameraHeightDefault = skyDirector.assetManager.data.skyAtmosphericParameters.cameraHeight;
   const ONE_OVER_TWO_TWO = 1.0 / 2.2;
 
+  //Sky coordinates to world: world = (-z, y, -x). Puts the target on the camera and the
+  //light RADIUS_OF_SKY from it, so position - target is the light's direction.
+  function placeSourceLight(skyX, skyY, skyZ){
+    const dir = self.dominantLightDirection.set(-skyZ, skyY, -skyX);
+    if(dir.lengthSq() > 0.0) dir.normalize(); else dir.set(0.0, 1.0, 0.0);
+    //skyDirector.camera, not cameraRef: SkyDirector re-grabs the scene camera whenever
+    //A-Frame swaps it, and cameraRef is the one from construction.
+    skyDirector.camera.getWorldPosition(cameraWorldPosition);
+    self.sourceLightTarget.position.copy(cameraWorldPosition);
+    self.sourceLight.position.copy(cameraWorldPosition).addScaledVector(dir, RADIUS_OF_SKY);
+  }
+
+  //Aurora light (see the end of the LUT path in tick). The colour is the green line
+  //in the same gamma encoded, max normalized form as the hemisphere colours, a little
+  //softened by the red and violet that ride with it. The horizontal hemispheres see
+  //the aurora from the side and take less of its tint than the one facing up.
+  const AURORA_AMBIENT_COLOR = new THREE.Color(0.45, 1.0, 0.35);
+  const AURORA_AMBIENT_SCALE = 0.45;
+  const AURORA_AMBIENT_SATURATION = 3.0;
+  const AURORA_AMBIENT_SIDE_TINT = 0.6;
+
+  //The hemisphere lights above come from the CLEAR sky's tables. Under clouds the sky
+  //light is another colour and level altogether -- grey and dim under an overcast --
+  //so every one of them takes the clouds' tint (CloudRenderer.skyLightTint: the mean
+  //sky light with the clouds over the mean without). The ground colours too: what the
+  //ground bounces up under a deck is the deck's light. Applied to the colours, not the
+  //intensity, so the ambient floor and ceiling still clamp the clear sky's level. Shaders
+  //reading these lights then only shade one spot against the deck as a whole
+  //(starryCloudSkyVisibilityFrom in starry-world-lighting-pars.glsl).
+  this.cloudSkyLightTinted = false;
+  const applyCloudSkyTint = function(){
+    const cloudRenderer = skyDirector.renderers.cloudRenderer;
+    self.cloudSkyLightTinted = !!(cloudRenderer && cloudRenderer.skyLightTintLive);
+    if(!self.cloudSkyLightTinted){
+      return;
+    }
+    const tint = cloudRenderer.skyLightTint;
+    [self.xAxisHemisphericalLight, self.yAxisHemisphericalLight, self.zAxisHemisphericalLight].forEach(function(light){
+      light.color.r *= tint.x;
+      light.color.g *= tint.y;
+      light.color.b *= tint.z;
+      light.groundColor.r *= tint.x;
+      light.groundColor.g *= tint.y;
+      light.groundColor.b *= tint.z;
+    });
+  };
+
   this.tick = function(lightingState){
     const sunRadius = Math.sin(sunRenderer.sunAngularRadiusInRadians * skyState.sun.scale);
     const dominantLightIsSun = skyState.sun.position.y >= -sunRadius;
+    self.dominantLightIsSun = dominantLightIsSun;
 
     if(self.useAmbientLUT){
       // -------- LUT-driven path --------
@@ -8383,9 +14027,7 @@ StarrySky.LightingManager = function(skyDirector){
 
       // Directional source light: position, color, intensity.
       const dominantPos = dominantLightIsSun ? skyState.sun.position : skyState.moon.position;
-      self.sourceLight.position.x = -RADIUS_OF_SKY * dominantPos.z;
-      self.sourceLight.position.y =  RADIUS_OF_SKY * dominantPos.y;
-      self.sourceLight.position.z = -RADIUS_OF_SKY * dominantPos.x;
+      placeSourceLight(dominantPos.x, dominantPos.y, dominantPos.z);
       // Sun gets physical color (warm sunsets, white noon, etc). Moon gets a fixed
       // cool cinematic tint - the same atmospheric extinction that paints sunsets red
       // would paint a low moon orange, but we perceive moonlight as cool blue-white
@@ -8435,10 +14077,34 @@ StarrySky.LightingManager = function(skyDirector){
       const moonGate = Math.max(0, skyState.moon.position.y * 1.5 + 0.3) * 0.3 * eclipseMax;
       const lightingMag = Math.max(directMax, sunGate, moonGate);
       const intensityModifier = Math.min(Math.max(lightingMag * 2.0, 0.0), 1.0);
-      const indirectLightIntensity = Math.min(Math.max(lightingData.ambientIntensity * intensityModifier * 0.15, lightingData.minimumAmbientLighting), lightingData.maximumAmbientLighting);
+      let indirectLightIntensity = Math.min(Math.max(lightingData.ambientIntensity * intensityModifier * 0.15, lightingData.minimumAmbientLighting), lightingData.maximumAmbientLighting);
+
+      //The aurora lights the scene too, green from above, on top of whatever else is
+      //lighting it: a steady Kp 5 display nearly triples the moonless night floor,
+      //and a great storm in breakup lights it to near half of daylight's ambient,
+      //cinematic rather than photometric. It only counts in the dark, and the
+      //ambient takes the aurora's colour in proportion to its share of the light,
+      //so a moonlit night hardly turns and a moonless storm turns green.
+      const auroraRenderer = skyDirector.renderers.auroraRenderer;
+      if(auroraRenderer && auroraRenderer.ambientStrength > 0.0){
+        const darkness = 1.0 - intensityModifier;
+        const a = auroraRenderer.ambientStrength;
+        const auroraAmbient = darkness * lightingData.ambientIntensity * 0.15 * AURORA_AMBIENT_SCALE * a / (a + AURORA_AMBIENT_SATURATION);
+        if(auroraAmbient > 0.0){
+          const auroraShare = auroraAmbient / (indirectLightIntensity + auroraAmbient);
+          indirectLightIntensity = Math.min(indirectLightIntensity + auroraAmbient, lightingData.maximumAmbientLighting);
+          self.yAxisHemisphericalLight.color.lerp(AURORA_AMBIENT_COLOR, auroraShare);
+          self.xAxisHemisphericalLight.color.lerp(AURORA_AMBIENT_COLOR, AURORA_AMBIENT_SIDE_TINT * auroraShare);
+          self.xAxisHemisphericalLight.groundColor.lerp(AURORA_AMBIENT_COLOR, AURORA_AMBIENT_SIDE_TINT * auroraShare);
+          self.zAxisHemisphericalLight.color.lerp(AURORA_AMBIENT_COLOR, AURORA_AMBIENT_SIDE_TINT * auroraShare);
+          self.zAxisHemisphericalLight.groundColor.lerp(AURORA_AMBIENT_COLOR, AURORA_AMBIENT_SIDE_TINT * auroraShare);
+        }
+      }
+
       self.xAxisHemisphericalLight.intensity = indirectLightIntensity;
       self.yAxisHemisphericalLight.intensity = indirectLightIntensity;
       self.zAxisHemisphericalLight.intensity = indirectLightIntensity;
+      applyCloudSkyTint();
       return;
     }
 
@@ -8450,9 +14116,7 @@ StarrySky.LightingManager = function(skyDirector){
       self.fog.color.copy(self.fogColorVector);
     }
 
-    self.sourceLight.position.x = -RADIUS_OF_SKY * lightingState[27];
-    self.sourceLight.position.y = RADIUS_OF_SKY * lightingState[26];
-    self.sourceLight.position.z = -RADIUS_OF_SKY * lightingState[25];
+    placeSourceLight(lightingState[25], lightingState[26], lightingState[27]);
     // Apply whichever eclipse modifier matches the dominant light source:
     // solar during day (sun-dominant), lunar at night (moon-dominant).
     const fbMod = dominantLightIsSun ? solarEclipseLightingModifier : lunarEclipseLightingModifier;
@@ -8499,6 +14163,7 @@ StarrySky.LightingManager = function(skyDirector){
     self.xAxisHemisphericalLight.intensity = indirectLightIntensity;
     self.yAxisHemisphericalLight.intensity = indirectLightIntensity;
     self.zAxisHemisphericalLight.intensity = indirectLightIntensity;
+    applyCloudSkyTint();
   }
 };
 
@@ -8510,6 +14175,8 @@ StarrySky.AssetManager = function(skyDirector){
     starImages: {},
     blueNoiseImages: {},
     auroraImages: {},
+    milkyWayImages: {},
+    haloImages: {},
     solarEclipseImage: null,
     eclipseShadowLUTImage: null
   };
@@ -8532,6 +14199,10 @@ StarrySky.AssetManager = function(skyDirector){
   tagLists.push(skyAuroraTags);
   const skyCloudTags = starrySkyComponent.el.getElementsByTagName('sky-clouds');
   tagLists.push(skyCloudTags);
+  const skyMilkyWayTags = starrySkyComponent.el.getElementsByTagName('sky-milky-way');
+  tagLists.push(skyMilkyWayTags);
+  const skyHalosTags = starrySkyComponent.el.getElementsByTagName('sky-halos');
+  tagLists.push(skyHalosTags);
   tagLists.forEach(function(tags){
     if(tags.length > 1){
       console.error(`The <a-starry-sky> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
@@ -8562,6 +14233,109 @@ StarrySky.AssetManager = function(skyDirector){
   this.totalNumberOfTextures;
   const self = this;
 
+  //Blits the five staged lunar maps into the layers of one texture array and hands back
+  //its texture. Layer order is the order of `moonTextures`, and it is mirrored by the
+  //MOON_*_LAYER constants in atmosphere-pass.glsl -- the two lists must not drift apart.
+  //
+  //The staging textures are disposed on the way out: they have been copied onto the GPU
+  //already, and holding them would keep the memory this consolidation is meant to recover.
+  this.buildMoonTextureArray = function(renderer, moonTextures, stagingTextures, size){
+    const builder = StarrySky.TextureArrayBuilder;
+    const arrayRenderTarget = builder.build({
+      width: size,
+      height: size,
+      layers: moonTextures.length,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      magFilter: THREE.LinearFilter,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      format: THREE.RGBAFormat,
+      //The sources are 8 bit PNG and WebP. Uploading them as float, as we used to, spends
+      //four times the memory to store exactly the same values -- a sampler returns b/255
+      //either way, and it is the sampler's precision qualifier, not the storage type, that
+      //decides whether that value survives.
+      type: THREE.UnsignedByteType,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      anisotropy: 4,
+      generateMipmaps: true
+    });
+
+    for(let i = 0; i < moonTextures.length; ++i){
+      builder.copyTextureToLayer(renderer, arrayRenderTarget, i, stagingTextures[moonTextures[i]]);
+    }
+
+    const moonMaps = builder.finalize(renderer, arrayRenderTarget);
+
+    for(let i = 0; i < moonTextures.length; ++i){
+      stagingTextures[moonTextures[i]].dispose();
+      delete stagingTextures[moonTextures[i]];
+    }
+
+    this.images.moonImages.moonMaps = moonMaps;
+    return moonMaps;
+  };
+
+  //Unpacks the halo atlas -- one WebP holding every halo layer in a grid of tiles -- into a
+  //sampler2DArray, one tile per layer, in the layer order src/python/halo-baker/bake.py
+  //wrote them (and halo-functions.glsl reads them): the random population, then a plate
+  //layer per sun elevation step, then a column layer per step.
+  //
+  //The whole family is one sampler however many layers it has, which is the point: the sky
+  //dome is already carrying stars, the Milky Way, clouds and aurora against a guaranteed
+  //sixteen texture units. The layers keep bilinear filtering and no mips, because a tile
+  //of an atlas would bleed into its neighbour under both and a layer of an array cannot.
+  //
+  //The atlas is staged with NearestFilter so each layer texel takes exactly one atlas
+  //texel, and disposed once it has been blitted. Its bytes are the baker's gamma 2 encoded
+  //radiance, never colour, so LinearSRGBColorSpace stops three decoding them on the way.
+  this.buildHaloTextureArray = function(renderer, atlasTexture, atlas){
+    const builder = StarrySky.TextureArrayBuilder;
+    const numberOfLayers = 1 + 2 * atlas.elevationLayers;
+    const numberOfRows = Math.ceil(numberOfLayers / atlas.columns);
+    const arrayRenderTarget = builder.build({
+      width: atlas.tileWidth,
+      height: atlas.tileHeight,
+      layers: numberOfLayers,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      magFilter: THREE.LinearFilter,
+      minFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      generateMipmaps: false
+    });
+
+    //Layer row 0 is psi = 0, the top row of a tile. A loaded image is flipped so that its top
+    //row sits at v = 1, hence the 1 - .. below. The layer's pixel centres land exactly on the
+    //atlas's, so with Nearest this is a byte for byte copy.
+    const blitMaterial = builder.createMaterial([
+      'precision highp float;',
+      'uniform sampler2D atlasTexture;',
+      'uniform vec2 tile;',
+      'uniform vec2 grid;',
+      'void main(){',
+      '  vec2 layerUV = gl_FragCoord.xy / resolution.xy;',
+      '  gl_FragColor = texture(atlasTexture, vec2((tile.x + layerUV.x) / grid.x, 1.0 - (tile.y + layerUV.y) / grid.y));',
+      '}'
+    ].join('\n'), {
+      atlasTexture: {value: atlasTexture},
+      tile: {value: new THREE.Vector2()},
+      grid: {value: new THREE.Vector2(atlas.columns, numberOfRows)}
+    });
+
+    for(let i = 0; i < numberOfLayers; ++i){
+      blitMaterial.uniforms.tile.value.set(i % atlas.columns, Math.floor(i / atlas.columns));
+      builder.renderLayer(renderer, arrayRenderTarget, i, blitMaterial);
+    }
+    blitMaterial.dispose();
+    atlasTexture.dispose();
+
+    const haloMaps = builder.finalize(renderer, arrayRenderTarget);
+    this.images.haloImages.haloMaps = haloMaps;
+    return haloMaps;
+  };
+
   //Asynchronously load all of our images because, we don't care about when these load
   this.loadImageAssets = async function(renderer){
     //Just use our THREE Texture Loader for now
@@ -8576,8 +14350,27 @@ StarrySky.AssetManager = function(skyDirector){
     const numberOfBlueNoiseTextures = 5;
     const oneSolarEclipseImage = 1;
     const oneEclipseShadowLUT = 1;
-    const numberOfAuroraTextures = 1;
-    this.totalNumberOfTextures = numberOfMoonTextures + numberOfStarTextures + numberOfBlueNoiseTextures + oneSolarEclipseImage + oneEclipseShadowLUT + numberOfAuroraTextures;
+    //Emission + absorption, but only when the band is switched on -- a disabled
+    //Milky Way should not cost the user a download.
+    const milkyWayEnabled = this.data.skyMilkyWay.milkyWayEnabled;
+    const numberOfMilkyWayTextures = milkyWayEnabled ? 2 : 0;
+    //One atlas image, whatever the number of halo layers, and only when halos are switched on.
+    const halosEnabled = this.data.skyHalos.halosEnabled;
+    const numberOfHaloTextures = halosEnabled ? 1 : 0;
+    this.totalNumberOfTextures = numberOfMoonTextures + numberOfStarTextures + numberOfBlueNoiseTextures + oneSolarEclipseImage + oneEclipseShadowLUT + numberOfMilkyWayTextures + numberOfHaloTextures;
+
+    //All five lunar maps are 512x512, share their filtering and wrapping, and are sampled
+    //at the same UV, so they are one family and collapse into a single sampler2DArray.
+    //That is four texture units back for the moon pass, which was asking for nineteen
+    //against a guaranteed sixteen.
+    //
+    //Each map loads as a staging texture that exists only to be blitted into its layer and
+    //then disposed. Staging wants NearestFilter and no mips: the blit is 1:1, so nearest
+    //makes it byte-exact, and mips on a texture we are about to throw away are wasted work.
+    //The array itself carries the filtering the moon actually renders with.
+    const MOON_MAP_SIZE = 512;
+    const moonStagingTextures = {};
+    let numberOfMoonTexturesLoaded = 0;
 
     //Recursive based functional for loop, with asynchronous execution because
     //Each iteration is not dependent upon the last, but it's just a set of similiar code
@@ -8592,23 +14385,24 @@ StarrySky.AssetManager = function(skyDirector){
         textureLoader.load(StarrySky.assetPaths[moonTextures[i]], function(texture){resolve(texture);});
       });
       texturePromise.then(function(texture){
-        //Fill in the details of our texture
+        //Fill in the details of our staging texture
         texture.format = THREE.RGBAFormat;
-        texture.type = THREE.FloatType;
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
-        texture.magFilter = THREE.LinearFilter;
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        texture.anisotropy = 4;
-
-        texture.generateMipmaps = true;
+        texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = THREE.NearestFilter;
+        texture.generateMipmaps = false;
         texture.colorSpace = THREE.LinearSRGBColorSpace;
-        self.images.moonImages[moonTextures[i]] = texture;
+        moonStagingTextures[moonTextures[i]] = texture;
 
-        //If the renderer already exists, go in and update the uniform
-        if(self.skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
-          const textureRef = self.skyDirector.renderers.moonRenderer.moonMaterial.uniforms[moonTextures[i]];
-          textureRef.value = texture;
+        numberOfMoonTexturesLoaded += 1;
+        if(numberOfMoonTexturesLoaded === numberOfMoonTextures){
+          const moonMaps = self.buildMoonTextureArray(renderer, moonTextures, moonStagingTextures, MOON_MAP_SIZE);
+
+          //If the renderer already exists, go in and update the uniform
+          if(self.skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
+            self.skyDirector.renderers.moonRenderer.moonMaterial.uniforms.moonMaps.value = moonMaps;
+          }
         }
 
         self.numberOfTexturesLoaded += 1;
@@ -8619,6 +14413,79 @@ StarrySky.AssetManager = function(skyDirector){
         console.error(err);
       });
     })(0);
+
+    //Load the halo atlas and unpack it into a texture array.
+    if(halosEnabled){
+      const haloTexturePromise = new Promise(function(resolve, reject){
+        textureLoader.load(StarrySky.assetPaths.haloAtlas, function(texture){resolve(texture);}, undefined, reject);
+      });
+      haloTexturePromise.then(function(texture){
+        texture.format = THREE.RGBAFormat;
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = THREE.NearestFilter;
+        texture.generateMipmaps = false;
+        texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+        const haloMaps = self.buildHaloTextureArray(renderer, texture, self.data.skyHalos.atlas);
+
+        //If the renderer already exists, go in and update the uniform
+        if(self.skyDirector?.renderers?.atmosphereRenderer?.atmosphereMaterial?.uniforms?.haloMaps !== undefined){
+          self.skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.haloMaps.value = haloMaps;
+        }
+
+        self.numberOfTexturesLoaded += 1;
+        if(self.numberOfTexturesLoaded === self.totalNumberOfTextures){
+          self.hasLoadedImages = true;
+        }
+      }, function(err){
+        console.error(`Could not load the halo atlas from ${StarrySky.assetPaths.haloAtlas}. Run src/python/halo-baker/run.sh to bake it, or point <sky-halo-atlas> somewhere that has it.`, err);
+      });
+    }
+
+    //Load our Milky Way maps -- emission (unresolved galactic starlight) and
+    //absorption (interstellar dust). Both are equirectangular in galactic
+    //coordinates and are sampled with a single UV, so they must share their
+    //wrapping and filtering: repeat in S because galactic longitude wraps at
+    //l=180, clamp in T because latitude does not.
+    if(milkyWayEnabled){
+      const milkyWayMaps = [
+        {assetKey: 'milkyWayEmissionMap', uniformName: 'milkyWayEmissionMap'},
+        {assetKey: 'milkyWayAbsorptionMap', uniformName: 'milkyWayAbsorptionMap'}
+      ];
+      for(let i = 0; i < milkyWayMaps.length; ++i){
+        const milkyWayMap = milkyWayMaps[i];
+        const milkyWayTexturePromise = new Promise(function(resolve, reject){
+          textureLoader.load(StarrySky.assetPaths[milkyWayMap.assetKey], function(texture){resolve(texture);});
+        });
+        milkyWayTexturePromise.then(function(texture){
+          texture.wrapS = THREE.RepeatWrapping;
+          texture.wrapT = THREE.ClampToEdgeWrapping;
+          texture.magFilter = THREE.LinearFilter;
+          texture.minFilter = THREE.LinearMipmapLinearFilter;
+          texture.generateMipmaps = true;
+          //The band is grazed at shallow angles across most of the sky, which is
+          //exactly where trilinear filtering smears it into a grey smudge.
+          texture.anisotropy = 4;
+          //These carry brightness and optical depth, not color -- no sRGB decode.
+          texture.colorSpace = THREE.LinearSRGBColorSpace;
+          self.images.milkyWayImages[milkyWayMap.assetKey] = texture;
+
+          if(self.skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
+            self.skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms[milkyWayMap.uniformName].value = texture;
+            skyDirector.renderers.moonRenderer.moonMaterial.uniforms[milkyWayMap.uniformName].value = texture;
+          }
+
+          self.numberOfTexturesLoaded += 1;
+          if(self.numberOfTexturesLoaded === self.totalNumberOfTextures){
+            self.hasLoadedImages = true;
+          }
+        }, function(err){
+          console.error(err);
+        });
+      }
+    }
 
     //Load our star color LUT
     let texturePromise = new Promise(function(resolve, reject){
@@ -8632,7 +14499,6 @@ StarrySky.AssetManager = function(skyDirector){
       texture.magFilter = THREE.LinearFilter;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.colorSpace = THREE.LinearSRGBColorSpace;
-      texture.type = THREE.FloatType;
       texture.generateMipmaps = true;
       //Swap this tomorrow and implement custom mip-maps
       self.images.starImages.starColorMap = texture;
@@ -8667,7 +14533,6 @@ StarrySky.AssetManager = function(skyDirector){
       cubemap.magFilter = THREE.NearestFilter;
       cubemap.minFilter = THREE.NearestFilter;
       cubemap.colorSpace = THREE.LinearSRGBColorSpace;
-      cubemap.type = THREE.FloatType;
 
       self.numberOfTexturesLoaded += 1;
       if(self.numberOfTexturesLoaded === self.totalNumberOfTextures){
@@ -8708,7 +14573,6 @@ StarrySky.AssetManager = function(skyDirector){
         texture.magFilter = THREE.NearestFilter;
         texture.minFilter = THREE.NearestFilter;
         texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.type = THREE.FloatType;
         dimStarChannelImages[channels[i]] = texture;
 
         numberOfDimStarChannelsLoaded += 1;
@@ -8720,16 +14584,15 @@ StarrySky.AssetManager = function(skyDirector){
           }
 
           //Create our texture from these four textures
-          skyDirector.stellarLUTLibrary.dimStarMapPass(dimStarChannelImages.r, dimStarChannelImages.g, dimStarChannelImages.b, dimStarChannelImages.a);
+          const starDataArray = skyDirector.stellarLUTLibrary.dimStarMapPass(dimStarChannelImages.r, dimStarChannelImages.g, dimStarChannelImages.b, dimStarChannelImages.a);
 
           //And send it off as a uniform for our atmospheric renderer
           //I presume if the moon renderer is loaded the atmosphere renderer is loaded as well
-          if(self.skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
-            const atmosphereTextureRef = skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.dimStarData;
-            atmosphereTextureRef.value = skyDirector.stellarLUTLibrary.dimStarDataMap;
-
-            const moonTextureRef = skyDirector.renderers.moonRenderer.moonMaterial.uniforms.dimStarData;
-            moonTextureRef.value = skyDirector.stellarLUTLibrary.dimStarDataMap;
+          //The array is only handed back once all three tiers have been baked into it, so
+          //this stays null until then rather than pointing at half-filled layers.
+          if(starDataArray !== undefined && skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
+            skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.starData.value = starDataArray;
+            skyDirector.renderers.moonRenderer.moonMaterial.uniforms.starData.value = starDataArray;
           }
 
           self.numberOfTexturesLoaded += 1;
@@ -8765,7 +14628,6 @@ StarrySky.AssetManager = function(skyDirector){
         texture.magFilter = THREE.NearestFilter;
         texture.minFilter = THREE.NearestFilter;
         texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.type = THREE.FloatType;
         medStarChannelImages[channels[i]] = texture;
 
         numberOfMedStarChannelsLoaded += 1;
@@ -8777,16 +14639,13 @@ StarrySky.AssetManager = function(skyDirector){
           }
 
           //Create our texture from these four textures
-          skyDirector.stellarLUTLibrary.medStarMapPass(medStarChannelImages.r, medStarChannelImages.g, medStarChannelImages.b, medStarChannelImages.a);
+          const starDataArray = skyDirector.stellarLUTLibrary.medStarMapPass(medStarChannelImages.r, medStarChannelImages.g, medStarChannelImages.b, medStarChannelImages.a);
 
           //And send it off as a uniform for our atmospheric renderer
           //I presume if the moon renderer is loaded the atmosphere renderer is loaded as well
-          if(skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
-            const atmosphereTextureRef = skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.medStarData;
-            atmosphereTextureRef.value = skyDirector.stellarLUTLibrary.medStarDataMap;
-
-            const moonTextureRef = skyDirector.renderers.moonRenderer.moonMaterial.uniforms.medStarData;
-            moonTextureRef.value = skyDirector.stellarLUTLibrary.medStarDataMap;
+          if(starDataArray !== undefined && skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
+            skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.starData.value = starDataArray;
+            skyDirector.renderers.moonRenderer.moonMaterial.uniforms.starData.value = starDataArray;
           }
 
           self.numberOfTexturesLoaded += 1;
@@ -8822,7 +14681,6 @@ StarrySky.AssetManager = function(skyDirector){
         texture.magFilter = THREE.NearestFilter;
         texture.minFilter = THREE.NearestFilter;
         texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.type = THREE.FloatType;
         brightStarChannelImages[channels[i]] = texture;
 
         numberOfBrightStarChannelsLoaded += 1;
@@ -8834,16 +14692,13 @@ StarrySky.AssetManager = function(skyDirector){
           }
 
           //Create our texture from these four textures
-          skyDirector.stellarLUTLibrary.brightStarMapPass(brightStarChannelImages.r, brightStarChannelImages.g, brightStarChannelImages.b, brightStarChannelImages.a);
+          const starDataArray = skyDirector.stellarLUTLibrary.brightStarMapPass(brightStarChannelImages.r, brightStarChannelImages.g, brightStarChannelImages.b, brightStarChannelImages.a);
 
           //And send it off as a uniform for our atmospheric renderer
           //I presume if the moon renderer is loaded the atmosphere renderer is loaded as well
-          if(skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
-            const atmosphereTextureRef = skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.brightStarData;
-            atmosphereTextureRef.value = skyDirector.stellarLUTLibrary.brightStarDataMap;
-
-            const moonTextureRef = skyDirector.renderers.moonRenderer.moonMaterial.uniforms.brightStarData;
-            moonTextureRef.value = skyDirector.stellarLUTLibrary.brightStarDataMap;
+          if(starDataArray !== undefined && skyDirector?.renderers?.moonRenderer?.moonMaterial !== undefined){
+            skyDirector.renderers.atmosphereRenderer.atmosphereMaterial.uniforms.starData.value = starDataArray;
+            skyDirector.renderers.moonRenderer.moonMaterial.uniforms.starData.value = starDataArray;
           }
 
           self.numberOfTexturesLoaded += 1;
@@ -8878,7 +14733,6 @@ StarrySky.AssetManager = function(skyDirector){
         texture.magFilter = THREE.LinearFilter;
         texture.minFilter = THREE.LinearMipmapLinearFilter;
         texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.type = THREE.FloatType;
         self.images.blueNoiseImages[i] = texture;
 
         self.numberOfTexturesLoaded += 1;
@@ -8890,38 +14744,6 @@ StarrySky.AssetManager = function(skyDirector){
       });
     })(0);
 
-    //Load aurora textures
-    //Recursive based functional for loop, with asynchronous execution because
-    //Each iteration is not dependent upon the last, but it's just a set of similiar code
-    //that can be run in parallel.
-    (async function createNewAuroraTexturePromise(i){
-      let next = i + 1;
-      if(next < numberOfAuroraTextures){
-        createNewAuroraTexturePromise(next);
-      }
-
-      let texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths['auroraMaps'][i], function(texture){resolve(texture);});
-      });
-      texturePromise.then(function(texture){
-        //Fill in the details of our texture
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.format = THREE.RGBAFormat;
-        texture.magFilter = THREE.LinearFilter;
-        texture.minFilter = THREE.LinearFilter;
-        texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.type = THREE.FloatType;
-        self.images.auroraImages[i] = texture;
-
-        self.numberOfTexturesLoaded += 1;
-        if(self.numberOfTexturesLoaded === self.totalNumberOfTextures){
-          self.hasLoadedImages = true;
-        }
-      }, function(err){
-        console.error(err);
-      });
-    })(0);
 
     let solarEclipseTexturePromise = new Promise(function(resolve, reject){
       textureLoader.load(StarrySky.assetPaths.solarEclipseMap, function(texture){resolve(texture);});
@@ -8934,7 +14756,6 @@ StarrySky.AssetManager = function(skyDirector){
       texture.magFilter = THREE.LinearFilter;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.colorSpace = THREE.LinearSRGBColorSpace;
-      texture.type = THREE.FloatType;
       self.images.solarEclipseImage = texture;
 
       //If the renderer already exists, go in and update the uniform
@@ -9061,6 +14882,9 @@ StarrySky.AssetManager = function(skyDirector){
       self.data.skyLighting = self.hasSkyLightingTag ? self.skyLightingTag.data : defaultValues.lighting;
       self.data.skyAurora = self.hasAuroraTag ? self.skyAuroraTag.data : defaultValues.skyAurora;
       self.data.skyCloud = self.hasCloudTag ? self.skyCloudTag.data : defaultValues.skyCloud;
+      self.data.skyMilkyWay = self.hasMilkyWayTag ? self.skyMilkyWayTag.data : defaultValues.skyMilkyWay;
+      //A page that has not loaded SkyHalos.js has no halo defaults; it just gets no halos.
+      self.data.skyHalos = self.hasHalosTag ? self.skyHalosTag.data : (defaultValues.skyHalos ?? {halosEnabled: false});
       self.data.skyAssetsData = self.hasSkyAssetsTag ? StarrySky.assetPaths : StarrySky.DefaultData.skyAssets;
       self.loadImageAssets(self.skyDirector.renderer);
       skyDirector.assetManagerInitialized = true;
@@ -9133,6 +14957,18 @@ StarrySky.AssetManager = function(skyDirector){
     this.skyCloudTag = skyCloudTags[0];
     this.hasCloudTag = true;
     activeTags.push(this.skyCloudTag);
+  }
+  if(skyMilkyWayTags.length === 1){
+    this.skyDataSetsLength += 1;
+    this.skyMilkyWayTag = skyMilkyWayTags[0];
+    this.hasMilkyWayTag = true;
+    activeTags.push(this.skyMilkyWayTag);
+  }
+  if(skyHalosTags.length === 1){
+    this.skyDataSetsLength += 1;
+    this.skyHalosTag = skyHalosTags[0];
+    this.hasHalosTag = true;
+    activeTags.push(this.skyHalosTag);
   }
   for(let i = 0; i < activeTags.length; ++i){
     checkIfAllHTMLDataLoaded(activeTags[i]);
@@ -9216,7 +15052,8 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   this.pixelsPerRadian;
   this.atmosphereLUTLibrary;
   this.stellarLUTLibrary;
-  this.moonAndSunRendererSize;
+  this.sunRendererSize;
+  this.moonRendererSize;
   this.dominantLightIsSun0;
   this.dominantLightIsSunf;
   this.dominantLightY0;
@@ -9293,33 +15130,90 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       const DEG_2_RAD = Math.PI / 180.0;
       self.camera = self.parentComponent.el.sceneEl.camera;
       self.previousCameraHeight = self.camera.position.y;
-      self.pixelsPerRadian = screen.width / (self.camera.fov * DEG_2_RAD);
+      //Pixels per radian at the CENTRE of the screen, which is where a perspective
+      //projection is densest and therefore the rate an offscreen texture has to match
+      //to survive the trip to the screen. The old form paired the operating system's
+      //screen width with the camera's VERTICAL field of view, which overstated this by
+      //roughly the aspect ratio and ignored the canvas size entirely -- a windowed page
+      //on a 4K display was sized as though it filled the display.
+      const drawingBufferSize = self.renderer.getDrawingBufferSize(new THREE.Vector2());
+      const drawingBufferHeight = drawingBufferSize.y > 0 ? drawingBufferSize.y : screen.height;
+      self.pixelsPerRadian = 0.5 * drawingBufferHeight / Math.tan(0.5 * self.camera.fov * DEG_2_RAD);
 
-      //Determine the best texture size for our renderers
+      //Determine the best texture size for our renderers.
+      //
+      //The sun and the moon are each drawn into an off screen square whose side
+      //is FOUR times the body's own angular diameter. The extra room carries the
+      //bloom and the ring of sky that fades the quad into the background, and it
+      //means the body itself only ever occupies the middle quarter of the
+      //texture. A one texel per pixel target therefore needs FOUR times the
+      //body's on screen size, not the body's size.
+      //
+      //Then supersample. The quad is rotated by the parallactic angle and lands on
+      //the screen at an arbitrary sub pixel offset, so a texture built at exactly
+      //the screen's rate still loses a good part of an edge to the resample -- and
+      //the limb of the moon is one long edge. Two texels per pixel gives the
+      //trilinear filter something to average, which is what keeps the limb clean
+      //rather than merely dense. The old sizing got roughly this much by accident,
+      //through the aspect ratio error above; it is deliberate now.
+      //
+      //Round UP to a power of two: rounding to the nearest one can halve the
+      //resolution, this number is a quality floor rather than an estimate, and the
+      //mip chain the supersampling relies on wants clean halvings. The floors are
+      //the sizes these renderers used when they were hardcoded, so a default sky
+      //never comes out coarser than it did. The cap is where the source art runs
+      //out -- the lunar maps are 512x512 across the disk and the disk covers a
+      //quarter of the texture, so past 2048 we would only be magnifying texels we
+      //already have.
+      const QUAD_WIDTHS_PER_BODY_DIAMETER = 4.0;
+      const TEXELS_PER_SCREEN_PIXEL = 2.0;
+      const textureSizeForQuad = function(bodyAngularDiameterInRadians, minimumSize, maximumSize){
+        const texelsAcrossQuad = self.pixelsPerRadian * bodyAngularDiameterInRadians * QUAD_WIDTHS_PER_BODY_DIAMETER * TEXELS_PER_SCREEN_PIXEL;
+        const ceiling = texelsAcrossQuad <= 1.0 ? 1 : (1 << (32 - Math.clz32(Math.ceil(texelsAcrossQuad) - 1)));
+        return Math.min(Math.max(ceiling, minimumSize), maximumSize);
+      };
+
       const sunAngularDiameterInRadians = self.assetManager.data.skyAtmosphericParameters.sunAngularDiameter * DEG_2_RAD;
-      const sunRendererTextureSize = Math.floor(self.pixelsPerRadian * sunAngularDiameterInRadians * 2.0);
-      //Floor and ceiling to nearest power of 2, Page 61 of Hacker's Delight
-      const ceilSRTS = Math.min(1 << (32 - Math.clz32(sunRendererTextureSize - 1)), 1024);
-      const floorSRTS = ceilSRTS >> 1; //Divide by 2! Without the risk of floating point errors
-      const SRTSToNearestPowerOfTwo = Math.abs(sunRendererTextureSize - floorSRTS) <= Math.abs(sunRendererTextureSize - ceilSRTS) ? floorSRTS : ceilSRTS;
+      self.sunRendererSize = textureSizeForQuad(sunAngularDiameterInRadians, 256, 2048);
 
       const moonAngularDiameterInRadians = self.assetManager.data.skyAtmosphericParameters.moonAngularDiameter * DEG_2_RAD;
-      const moonRendererTextureSize = Math.floor(self.pixelsPerRadian * moonAngularDiameterInRadians * 2.0);
-      //Floor and ceiling to nearest power of 2, Page 61 of Hacker's Delight
-      const ceilMRTS = Math.min(1 << (32 - Math.clz32(moonRendererTextureSize - 1)), 1024);
-      const floorMRTS = ceilMRTS >> 1; //Divide by 2! Without the risk of floating point errors
-      const MRTSToNearestPowerOfTwo = Math.abs(moonRendererTextureSize - floorMRTS) <= Math.abs(moonRendererTextureSize - ceilMRTS) ? floorMRTS : ceilMRTS;
+      self.moonRendererSize = textureSizeForQuad(moonAngularDiameterInRadians, 512, 2048);
 
-      if(SRTSToNearestPowerOfTwo !== MRTSToNearestPowerOfTwo){
-        console.warn("The moon and sun should be a similiar angular diameters to avoid unwanted texture artifacts.");
-      }
-
-      //Choose the bigger of the two textures
-      self.moonAndSunRendererSize = Math.max(SRTSToNearestPowerOfTwo, MRTSToNearestPowerOfTwo);
+      //The cloud map is a stereographic projection of the sky from the nadir (see
+      //cloud-march.glsl), so its density in texels per radian is N / (2 K) at the
+      //horizon and half that at the zenith. At CLOUD_MAP_TEXELS_PER_PIXEL = 1 the
+      //horizon lands at one texel per screen pixel and the zenith at half that.
+      //
+      //This is THE sharpness-for-speed knob. The ray march runs at half the map's
+      //size on each axis, so its cost goes with the square of this value. At 1.0 the
+      //march is a quarter of the screen's resolution at the horizon, and the 100 to
+      //250m lobes on a cloud 15km away fell under two march texels and blurred
+      //away. 1.5 costs 2.25x the march time (measured: the clouds went from 0.75x
+      //to 1.35x the cost of the old recipe at 1.0) for lobes that stay crisp. The
+      //cap is a memory budget: two half float targets at 1536 are ~38MB, and a
+      //headset's pixels per radian would otherwise ask for more. Raise both together.
+      //
+      //<sky-cloud-resolution> multiplies both: past the cap a finer map would be no
+      //finer at all. 4096 is a hard ceiling, ~270MB of targets.
+      const cloudResolution = self.assetManager.data.skyCloud.resolution;
+      const CLOUD_MAP_TEXELS_PER_PIXEL = 1.5 * cloudResolution;
+      const CLOUD_MAP_K = Math.tan(0.5 * 94.0 * DEG_2_RAD);
+      const CLOUD_MAP_MIN_SIZE = 768;
+      const CLOUD_MAP_MAX_SIZE = Math.min(Math.ceil(1536 * Math.max(cloudResolution, 1.0) / 64.0) * 64, 4096);
+      const cloudMapTexels = 2.0 * CLOUD_MAP_K * self.pixelsPerRadian * CLOUD_MAP_TEXELS_PER_PIXEL;
+      self.cloudMapSize = Math.min(Math.max(Math.ceil(cloudMapTexels / 64.0) * 64, CLOUD_MAP_MIN_SIZE), CLOUD_MAP_MAX_SIZE);
 
       //Prepare all of our renderers to display stuff
       self.speed = self.assetManager.data.skyTimeData.speed;
       self.renderers.fogRenderer = new StarrySky.Renderers.FogRenderer(self);
+      if(self.assetManager.data.skyCloud.cloudsEnabled){
+        self.renderers.cloudRenderer = new StarrySky.Renderers.CloudRenderer(self);
+      }
+      if(self.assetManager.data.skyAurora.auroraEnabled){
+        self.renderers.auroraRenderer = new StarrySky.Renderers.AuroraRenderer(self);
+      }
+      //After the clouds, whose ground shadow it publishes to the rest of the scene.
+      self.renderers.worldLightingRenderer = new StarrySky.Renderers.WorldLightingRenderer(self);
       self.renderers.atmosphereRenderer = new StarrySky.Renderers.AtmosphereRenderer(self);
       self.renderers.sunRenderer = new StarrySky.Renderers.SunRenderer(self);
       self.renderers.moonRenderer = new StarrySky.Renderers.MoonRenderer(self);
@@ -9330,7 +15224,68 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     }
   }
 
+  //WebGL2 only guarantees MAX_TEXTURE_IMAGE_UNITS >= 16, and a program that wants more
+  //than a device offers does not link -- silently, with no degraded path. Our moon pass
+  //used to ask for nineteen. Counting the samplers three actually linked, rather than the
+  //ones our GLSL declares, is the only honest measurement, because the pass shaders are
+  //specialized by feature flags and by which branch of the uber-shader they compiled.
+  this.auditTextureUnitBudget = function(){
+    const renderer = self.renderer;
+    const gl = renderer.getContext();
+    const textureUnitLimit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+
+    const samplerTypes = [gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_3D, gl.SAMPLER_2D_ARRAY,
+      gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY_SHADOW, gl.SAMPLER_CUBE_SHADOW,
+      gl.INT_SAMPLER_2D, gl.INT_SAMPLER_3D, gl.INT_SAMPLER_CUBE, gl.INT_SAMPLER_2D_ARRAY,
+      gl.UNSIGNED_INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_3D, gl.UNSIGNED_INT_SAMPLER_CUBE,
+      gl.UNSIGNED_INT_SAMPLER_2D_ARRAY];
+
+    const countSamplers = function(program){
+      let samplerCount = 0;
+      const numberOfUniforms = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+      for(let i = 0; i < numberOfUniforms; ++i){
+        const uniformInfo = gl.getActiveUniform(program, i);
+        if(uniformInfo !== null && samplerTypes.indexOf(uniformInfo.type) !== -1){
+          //An array of samplers occupies one unit per element.
+          samplerCount += uniformInfo.size;
+        }
+      }
+      return samplerCount;
+    };
+
+    const report = [];
+    let worstCount = 0;
+    const programs = renderer.info.programs;
+    for(let i = 0, numberOfPrograms = programs.length; i < numberOfPrograms; ++i){
+      const programInfo = programs[i];
+      if(programInfo.program === undefined || programInfo.program === null){
+        continue;
+      }
+      const samplerCount = countSamplers(programInfo.program);
+      worstCount = Math.max(worstCount, samplerCount);
+      report.push({program: programInfo.name, samplers: samplerCount});
+    }
+
+    report.sort(function(a, b){return b.samplers - a.samplers;});
+    self.textureUnitAudit = {limit: textureUnitLimit, worstCount: worstCount, programs: report};
+
+    if(worstCount > textureUnitLimit){
+      console.error(`A-Starry-Sky: a shader program needs ${worstCount} texture units but this device only offers ${textureUnitLimit}. It will not link, and the sky will not draw.`, report);
+    }
+
+    return self.textureUnitAudit;
+  };
+
   this.updateFinalSkyState = function(lsrt_0, lsrt_f){
+    //The final state buffer is TRANSFERRED to the worker below and only comes back with its answer
+    //(EVENT_RETURN_LATEST_SKY_STATE). Until then it is detached (byteLength 0). A long frame (a page
+    //compiling shaders, a tab coming back) moves interpolationT by timeDelta * speed, which can pass the
+    //next deadline before the worker has replied: reading the detached buffer then threw
+    //"attempting to access detached ArrayBuffer" on every tick. Hold the current state instead; the
+    //tick asks again next frame and the update lands as soon as the buffer is home.
+    if(!self.transferableFinalStateBuffer || self.transferableFinalStateBuffer.byteLength === 0){
+      return;
+    }
     //Update the Module Heap and final LSRT
     const intitialLSRT = self.finalLSRT;
 
@@ -9375,6 +15330,14 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       atmosphericParameters: self.assetManager.data.skyAtmosphericParameters,
       blueNoiseTexture: self.assetManager.images.blueNoiseImages[self.randomBlueNoiseTexture]
     };
+  };
+
+  //Public API for the world beneath the sky (a-faraway-land, a-water): the clouds'
+  //shadow on the ground, as shared uniforms and a GLSL chunk. See
+  //WorldLightingRenderer.js for the contract.
+  this.getWorldLighting = function(){
+    const worldLightingRenderer = self.renderers.worldLightingRenderer;
+    return worldLightingRenderer ? worldLightingRenderer.worldLighting : null;
   };
 
   this.i = 0;
@@ -9942,7 +15905,15 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       //Run our interpolation engine
       self.tick(time, timeDelta);
 
-      //Update all of our renderers
+      //Update all of our renderers. Clouds and aurora go first: every sky pass samples
+      //their maps, and the sun and moon targets render inside their own ticks.
+      if(self.renderers.cloudRenderer){
+        self.renderers.cloudRenderer.tick(time);
+      }
+      self.renderers.worldLightingRenderer.tick();
+      if(self.renderers.auroraRenderer){
+        self.renderers.auroraRenderer.tick(time);
+      }
       self.renderers.atmosphereRenderer.firstTick(time);
       self.renderers.sunRenderer.firstTick(time);
       self.renderers.moonRenderer.firstTick(time);
@@ -9953,6 +15924,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   }
 
   this.setupNextTick = function(){
+    //Every pass has drawn once by now, so three has linked its programs and there is
+    //something real to count.
+    self.auditTextureUnitBudget();
+
     //Notify external consumers that atmospheric LUTs are ready
     document.dispatchEvent(new CustomEvent('starry-sky-atmosphere-ready', {
       detail: { skyDirector: self }
@@ -9962,7 +15937,14 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       //Run our interpolation engine
       self.tick(time, timeDelta);
 
-      //Update all of our renderers
+      //Update all of our renderers, clouds and aurora first (see start above)
+      if(self.renderers.cloudRenderer){
+        self.renderers.cloudRenderer.tick(time);
+      }
+      self.renderers.worldLightingRenderer.tick();
+      if(self.renderers.auroraRenderer){
+        self.renderers.auroraRenderer.tick(time);
+      }
       self.renderers.atmosphereRenderer.tick(time);
       self.renderers.sunRenderer.tick(time);
       self.renderers.moonRenderer.tick(time);

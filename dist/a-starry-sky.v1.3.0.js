@@ -13206,7 +13206,14 @@ StarrySky.Renderers.MeteringSurveyRenderer = function(skyDirector){
 StarrySky.Renderers.WorldLightingRenderer = function(skyDirector){
   const WORLD_LIGHTING_VERSION = 1;
   //Frames between sweeps of the scene for newly added stock materials.
-  const MATERIAL_SWEEP_INTERVAL = 30;
+  //EVERY FRAME, on purpose. The patch adds a define, which is a different program, so a
+  //material the sweep has not reached yet is compiled once WITHOUT it, drawn, and compiled
+  //again when the sweep gets there. At 30 frames apart that was one wasted compile for nearly
+  //every material that streamed in after the first sweep (an object's whole GLB, a LOD
+  //level, a clone). Sweeping each frame patches it before its first draw instead. The sweep
+  //is cheap: one traversal and a WeakSet lookup per material, 0.025 ms over a 739-node
+  //a-faraway-land world (headless Firefox, 2026-12-07).
+  const MATERIAL_SWEEP_INTERVAL = 1;
   const PATCH_DEFINE = 'STARRY_WORLD_LIGHTING';
   const LIGHT_ANCHOR = 'getDirectionalLightInfo( directionalLight, directLight );';
 
