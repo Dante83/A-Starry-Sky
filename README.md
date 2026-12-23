@@ -47,13 +47,13 @@ This is built for the [A-Frame Web Framework](https://aframe.io/) version 1.8.0+
 
 ## Installing
 
-Copy *a-starry-sky.v1.3.0.min.js* and the *assets* and *wasm* folders into your project. Add the following scripts to your HTML — note that `starry-sky-web-worker.js` is **not** included here; it is referenced directly on the `<a-starry-sky>` tag instead.
+Copy *a-starry-sky.v1.3.1.min.js* and the *assets* and *wasm* folders into your project. Add the following scripts to your HTML — note that `starry-sky-web-worker.js` is **not** included here; it is referenced directly on the `<a-starry-sky>` tag instead.
 
 Building from source: the version lives in `src/python/version.txt` (just `1.3.0`). Edit it and run `python3 src/python/make-combined.py`. That writes the versioned `.js`/`.min.js`, overwrites the stable `.master.js`/`.master.min.js` copies, and removes the previous version's files from `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 

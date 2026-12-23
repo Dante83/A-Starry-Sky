@@ -45,13 +45,13 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 
 ## 安装
 
-将 *a-starry-sky.v1.3.0.min.js* 以及 *assets* 和 *wasm* 文件夹复制到你的项目中。然后将以下脚本添加到你的 HTML 中——注意，`starry-sky-web-worker.js` **不**包含在此处；它是直接在 `<a-starry-sky>` 标签上引用的。
+将 *a-starry-sky.v1.3.1.min.js* 以及 *assets* 和 *wasm* 文件夹复制到你的项目中。然后将以下脚本添加到你的 HTML 中——注意，`starry-sky-web-worker.js` **不**包含在此处；它是直接在 `<a-starry-sky>` 标签上引用的。
 
 从源码构建：版本号位于 `src/python/version.txt`（内容仅为 `1.3.0`）。编辑该文件后运行 `python3 src/python/make-combined.py`。这会生成带版本号的 `.js`/`.min.js` 文件，覆盖稳定版的 `.master.js`/`.master.min.js` 副本，并删除 `dist/` 中上一版本的文件。
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -110,7 +110,7 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 `<sky-time>` | 父标签。包含所有与日期或时间相关的子标签。 | 无
 `<sky-date>` | 本地日期时间字符串，格式为 **年-月-日 时:分:秒**/*2021-03-21 13:45:51*。小时数采用 0-23 的 24 小时制。0 点即凌晨 12 点，23 点即晚上 11 点。 | 当前日期
 `<sky-speed>` | 用于加快或减慢天文计算的时间倍率。 | 1.0
-`<sky-utc-offset>` | 该位置的 UTC 偏移量。负值表示位于[本初子午线](https://en.wikipedia.org/wiki/Prime_meridian)以西，与经度的符号相反。**请注意，UTC 时间不遵循夏令时** | -7
+`<sky-utc-offset>` | 该位置的 UTC 偏移量。负值表示位于[本初子午线](https://en.wikipedia.org/wiki/Prime_meridian)以西，与经度的符号相反。**请注意，UTC 时间不遵循夏令时** | `round(longitude / 15)`
 
 将 `<sky-date>` 设置为你所选位置的**当地时间**，然后将 `<sky-utc-offset>` 设置为与该时区一致。例如，纽约市在夏季为 UTC-4，冬季为 UTC-5——夏令时不会自动应用。
 

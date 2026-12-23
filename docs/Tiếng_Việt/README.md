@@ -45,13 +45,13 @@ Thư viện này được xây dựng cho [A-Frame Web Framework](https://aframe
 
 ## Cài đặt
 
-Sao chép *a-starry-sky.v1.3.0.min.js* và các thư mục *assets* và *wasm* vào dự án của bạn. Thêm các script sau vào HTML của bạn — lưu ý rằng `starry-sky-web-worker.js` **không** được bao gồm ở đây; thay vào đó, nó được tham chiếu trực tiếp trên thẻ `<a-starry-sky>`.
+Sao chép *a-starry-sky.v1.3.1.min.js* và các thư mục *assets* và *wasm* vào dự án của bạn. Thêm các script sau vào HTML của bạn — lưu ý rằng `starry-sky-web-worker.js` **không** được bao gồm ở đây; thay vào đó, nó được tham chiếu trực tiếp trên thẻ `<a-starry-sky>`.
 
 Xây dựng từ mã nguồn: phiên bản nằm trong `src/python/version.txt` (chỉ có `1.3.0`). Chỉnh sửa nó và chạy `python3 src/python/make-combined.py`. Lệnh này sẽ ghi các file `.js`/`.min.js` có kèm phiên bản, ghi đè các bản sao ổn định `.master.js`/`.master.min.js`, và xóa các file của phiên bản trước khỏi `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ Lưu ý rằng kinh độ ở phía tây [kinh tuyến gốc](https://en.wikiped
 `<sky-time>` | Thẻ cha. Chứa tất cả các thẻ con liên quan đến các yếu tố ngày hoặc giờ. | N/A
 `<sky-date>` | Chuỗi ngày-giờ địa phương theo định dạng **NĂM-THÁNG-NGÀY GIỜ:PHÚT:GIÂY**/*2021-03-21 13:45:51*. Giá trị giờ cũng dựa trên hệ thống 0-23 giờ. 0 là 12 giờ sáng và 23 là 11 giờ tối. | Ngày hiện tại
 `<sky-speed>` | Hệ số nhân thời gian dùng để tăng tốc hoặc làm chậm các phép tính thiên văn. | 1.0
-`<sky-utc-offset>` | Độ lệch UTC của vị trí này. Giá trị âm là phía tây [kinh tuyến gốc](https://en.wikipedia.org/wiki/Prime_meridian), ngược với giá trị kinh độ. **Lưu ý rằng giờ UTC không theo DST (giờ tiết kiệm ánh sáng ban ngày)** | -7
+`<sky-utc-offset>` | Độ lệch UTC của vị trí này. Giá trị âm là phía tây [kinh tuyến gốc](https://en.wikipedia.org/wiki/Prime_meridian), ngược với giá trị kinh độ. **Lưu ý rằng giờ UTC không theo DST (giờ tiết kiệm ánh sáng ban ngày)** | `round(longitude / 15)`
 
 Đặt `<sky-date>` thành **giờ địa phương** của vị trí bạn đã chọn, sau đó đặt `<sky-utc-offset>` để khớp với múi giờ đó. Ví dụ, thành phố New York là UTC-4 (mùa hè) hoặc UTC-5 (mùa đông) — DST không được áp dụng tự động.
 

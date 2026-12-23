@@ -45,13 +45,13 @@ Questo è realizzato per [A-Frame Web Framework](https://aframe.io/) versione 1.
 
 ## Installazione
 
-Copia *a-starry-sky.v1.3.0.min.js* e le cartelle *assets* e *wasm* nel tuo progetto. Aggiungi i seguenti script al tuo HTML — nota che `starry-sky-web-worker.js` **non** è incluso qui; viene invece indicato direttamente sul tag `<a-starry-sky>`.
+Copia *a-starry-sky.v1.3.1.min.js* e le cartelle *assets* e *wasm* nel tuo progetto. Aggiungi i seguenti script al tuo HTML — nota che `starry-sky-web-worker.js` **non** è incluso qui; viene invece indicato direttamente sul tag `<a-starry-sky>`.
 
 Compilazione dal codice sorgente: la versione si trova in `src/python/version.txt` (solo `1.3.0`). Modificala ed esegui `python3 src/python/make-combined.py`. Questo genera i file versionati `.js`/`.min.js`, sovrascrive le copie stabili `.master.js`/`.master.min.js` e rimuove da `dist/` i file della versione precedente.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ Nota che le longitudini a ovest del [meridiano di Greenwich](https://en.wikipedi
 `<sky-time>` | Tag padre. Contiene tutti i tag figli relativi agli elementi di data o ora. | N/D
 `<sky-date>` | La data-ora locale nel formato **ANNO-MESE-GIORNO ORA:MINUTO:SECONDO**/*2021-03-21 13:45:51*. I valori dell'ora seguono un sistema a 0-23. 0 è mezzanotte (12 AM) e 23 sono le 23 (11 PM). | Data attuale
 `<sky-speed>` | Il moltiplicatore di tempo usato per accelerare o rallentare i calcoli astronomici. | 1.0
-`<sky-utc-offset>` | Lo scarto UTC per questa posizione. I valori negativi indicano ovest rispetto al [meridiano di Greenwich](https://en.wikipedia.org/wiki/Prime_meridian), al contrario dei valori di longitudine. **Nota che l'ora UTC non segue l'ora legale** | -7
+`<sky-utc-offset>` | Lo scarto UTC per questa posizione. I valori negativi indicano ovest rispetto al [meridiano di Greenwich](https://en.wikipedia.org/wiki/Prime_meridian), al contrario dei valori di longitudine. **Nota che l'ora UTC non segue l'ora legale** | `round(longitude / 15)`
 
 Imposta `<sky-date>` sull'**ora locale** della posizione scelta, poi imposta `<sky-utc-offset>` in modo che corrisponda a quel fuso orario. Ad esempio, New York è UTC-4 (estate) o UTC-5 (inverno) — l'ora legale non viene applicata automaticamente.
 

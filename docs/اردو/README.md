@@ -45,13 +45,13 @@ A-Starry-Sky ایک [A-Frame Web Framework](https://aframe.io/) کے لیے آس
 
 ## انسٹال کرنا
 
-*a-starry-sky.v1.3.0.min.js* اور *assets* اور *wasm* فولڈرز اپنے پروجیکٹ میں کاپی کریں۔ اپنے HTML میں درج ذیل اسکرپٹس شامل کریں — نوٹ کریں کہ `starry-sky-web-worker.js` یہاں **شامل نہیں** ہے؛ اس کا حوالہ اس کے بجائے براہِ راست `<a-starry-sky>` ٹیگ پر دیا جاتا ہے۔
+*a-starry-sky.v1.3.1.min.js* اور *assets* اور *wasm* فولڈرز اپنے پروجیکٹ میں کاپی کریں۔ اپنے HTML میں درج ذیل اسکرپٹس شامل کریں — نوٹ کریں کہ `starry-sky-web-worker.js` یہاں **شامل نہیں** ہے؛ اس کا حوالہ اس کے بجائے براہِ راست `<a-starry-sky>` ٹیگ پر دیا جاتا ہے۔
 
 سورس سے بنانا: ورژن `src/python/version.txt` میں ہے (صرف `1.3.0`)۔ اسے تبدیل کریں اور `python3 src/python/make-combined.py` چلائیں۔ یہ ورژن شدہ `.js`/`.min.js` فائلیں لکھتا ہے، مستقل `.master.js`/`.master.min.js` نقول کو بدل دیتا ہے، اور `dist/` سے پچھلے ورژن کی فائلیں ہٹا دیتا ہے۔
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -110,7 +110,7 @@ A-Starry-Sky ایک [A-Frame Web Framework](https://aframe.io/) کے لیے آس
 `<sky-time>` | والد ٹیگ۔ اس میں تاریخ یا وقت کے تمام متعلقہ بچے ٹیگز ہوتے ہیں۔ | N/A
 `<sky-date>` | مقامی تاریخ-وقت کی سٹرنگ فارمیٹ **YEAR-MONTH-DAY HOUR:MINUTE:SECOND** میں/*2021-03-21 13:45:51*۔ گھنٹے کی قدریں 0-23 کے نظام پر مبنی ہیں۔ 0 یعنی رات 12 بجے اور 23 یعنی رات 11 بجے۔ | موجودہ تاریخ
 `<sky-speed>` | فلکیاتی حسابات کو تیز یا سست کرنے کے لیے استعمال ہونے والا وقت کا ضرب۔ | 1.0
-`<sky-utc-offset>` | اس مقام کا UTC-Offset۔ منفی قدریں [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian) کے مغرب کی ہوتی ہیں، طول بلد کی قدروں کے برعکس۔ **نوٹ کریں کہ UTC وقت DST کی پیروی نہیں کرتا** | -7
+`<sky-utc-offset>` | اس مقام کا UTC-Offset۔ منفی قدریں [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian) کے مغرب کی ہوتی ہیں، طول بلد کی قدروں کے برعکس۔ **نوٹ کریں کہ UTC وقت DST کی پیروی نہیں کرتا** | `round(longitude / 15)`
 
 `<sky-date>` کو اپنے چنے ہوئے مقام کے **مقامی وقت** پر مقرر کریں، پھر `<sky-utc-offset>` کو اس ٹائم زون سے ملانے کے لیے مقرر کریں۔ مثال کے طور پر، نیو یارک سٹی UTC-4 (گرمیوں) یا UTC-5 (سردیوں) پر ہے — DST خود بخود لاگو نہیں ہوتا۔
 

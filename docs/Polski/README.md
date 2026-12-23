@@ -45,13 +45,13 @@ Biblioteka jest przeznaczona dla [A-Frame Web Framework](https://aframe.io/) w w
 
 ## Instalacja
 
-Skopiuj *a-starry-sky.v1.3.0.min.js* oraz foldery *assets* i *wasm* do swojego projektu. Dodaj poniższe skrypty do swojego HTML — zwróć uwagę, że `starry-sky-web-worker.js` **nie** jest tu dołączany; zamiast tego odwołujemy się do niego bezpośrednio w znaczniku `<a-starry-sky>`.
+Skopiuj *a-starry-sky.v1.3.1.min.js* oraz foldery *assets* i *wasm* do swojego projektu. Dodaj poniższe skrypty do swojego HTML — zwróć uwagę, że `starry-sky-web-worker.js` **nie** jest tu dołączany; zamiast tego odwołujemy się do niego bezpośrednio w znaczniku `<a-starry-sky>`.
 
 Budowanie ze źródeł: wersja znajduje się w `src/python/version.txt` (samo `1.3.0`). Edytuj ją i uruchom `python3 src/python/make-combined.py`. Skrypt zapisze wersjonowane pliki `.js`/`.min.js`, nadpisze stabilne kopie `.master.js`/`.master.min.js` i usunie pliki poprzedniej wersji z `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ Zwróć uwagę, że długości geograficzne na zachód od [południka zerowego](
 `<sky-time>` | Znacznik nadrzędny. Zawiera wszystkie znaczniki podrzędne związane z datą lub czasem. | N/A
 `<sky-date>` | Lokalna data i godzina w formacie **ROK-MIESIĄC-DZIEŃ GODZINA:MINUTA:SEKUNDA**/*2021-03-21 13:45:51*. Godziny liczone są w systemie 0-23. 0 to 00:00, a 23 to 23:00. | Bieżąca data
 `<sky-speed>` | Mnożnik czasu, używany do przyspieszania lub spowalniania obliczeń astronomicznych. | 1.0
-`<sky-utc-offset>` | Przesunięcie UTC dla tej lokalizacji. Wartości ujemne oznaczają zachód od [południka zerowego](https://en.wikipedia.org/wiki/Prime_meridian), w przeciwieństwie do wartości długości geograficznej. **Pamiętaj, że czas UTC nie uwzględnia czasu letniego** | -7
+`<sky-utc-offset>` | Przesunięcie UTC dla tej lokalizacji. Wartości ujemne oznaczają zachód od [południka zerowego](https://en.wikipedia.org/wiki/Prime_meridian), w przeciwieństwie do wartości długości geograficznej. **Pamiętaj, że czas UTC nie uwzględnia czasu letniego** | `round(longitude / 15)`
 
 Ustaw `<sky-date>` na **czas lokalny** wybranej lokalizacji, a następnie ustaw `<sky-utc-offset>`, by pasował do tej strefy czasowej. Na przykład Nowy Jork to UTC-4 (latem) lub UTC-5 (zimą) — czas letni nie jest stosowany automatycznie.
 

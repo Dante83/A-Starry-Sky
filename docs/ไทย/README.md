@@ -45,13 +45,13 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 
 ## การติดตั้ง
 
-คัดลอกไฟล์ *a-starry-sky.v1.3.0.min.js* และโฟลเดอร์ *assets* กับ *wasm* ไปยังโปรเจกต์ของคุณ จากนั้นเพิ่มสคริปต์ต่อไปนี้ลงใน HTML ของคุณ — โปรดทราบว่า `starry-sky-web-worker.js` **ไม่ได้รวมอยู่ที่นี่** แต่จะถูกอ้างอิงโดยตรงบนแท็ก `<a-starry-sky>` แทน
+คัดลอกไฟล์ *a-starry-sky.v1.3.1.min.js* และโฟลเดอร์ *assets* กับ *wasm* ไปยังโปรเจกต์ของคุณ จากนั้นเพิ่มสคริปต์ต่อไปนี้ลงใน HTML ของคุณ — โปรดทราบว่า `starry-sky-web-worker.js` **ไม่ได้รวมอยู่ที่นี่** แต่จะถูกอ้างอิงโดยตรงบนแท็ก `<a-starry-sky>` แทน
 
 การ build จากซอร์ส: เวอร์ชันอยู่ในไฟล์ `src/python/version.txt` (มีเพียง `1.3.0`) แก้ไขไฟล์นี้แล้วรัน `python3 src/python/make-combined.py` ซึ่งจะสร้างไฟล์ `.js`/`.min.js` ตามเวอร์ชัน เขียนทับสำเนาเสถียร `.master.js`/`.master.min.js` และลบไฟล์ของเวอร์ชันก่อนหน้าออกจาก `dist/`
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 `<sky-time>` | แท็กหลัก มีแท็กย่อยทั้งหมดที่เกี่ยวข้องกับวันที่หรือเวลา | N/A
 `<sky-date>` | สตริงวันที่-เวลาท้องถิ่นในรูปแบบ **ปี-เดือน-วัน ชั่วโมง:นาที:วินาที**/*2021-03-21 13:45:51* ค่าชั่วโมงใช้ระบบ 0-23 ชั่วโมง โดย 0 คือ 12 AM และ 23 คือ 11PM | วันที่ปัจจุบัน
 `<sky-speed>` | ตัวคูณเวลาที่ใช้เร่งหรือชะลอการคำนวณทางดาราศาสตร์ | 1.0
-`<sky-utc-offset>` | UTC-Offset ของตำแหน่งนี้ ค่าลบคือทางตะวันตกของ [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian) ซึ่งตรงข้ามกับค่าลองจิจูด **โปรดทราบว่าเวลา UTC ไม่ปรับตามเวลาออมแสง (DST)** | -7
+`<sky-utc-offset>` | UTC-Offset ของตำแหน่งนี้ ค่าลบคือทางตะวันตกของ [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian) ซึ่งตรงข้ามกับค่าลองจิจูด **โปรดทราบว่าเวลา UTC ไม่ปรับตามเวลาออมแสง (DST)** | `round(longitude / 15)`
 
 ตั้งค่า `<sky-date>` เป็น **เวลาท้องถิ่น** ของตำแหน่งที่คุณเลือก แล้วตั้งค่า `<sky-utc-offset>` ให้ตรงกับเขตเวลานั้น ตัวอย่างเช่น นิวยอร์กซิตี้คือ UTC-4 (ฤดูร้อน) หรือ UTC-5 (ฤดูหนาว) — ระบบไม่ได้ใช้การปรับเวลาออมแสงให้โดยอัตโนมัติ
 

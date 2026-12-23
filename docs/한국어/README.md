@@ -45,13 +45,13 @@ A-Starry-Sky는 [A-Frame Web Framework](https://aframe.io/)용 하늘 돔입니�
 
 ## 설치
 
-*a-starry-sky.v1.3.0.min.js* 파일과 *assets* 및 *wasm* 폴더를 프로젝트에 복사하세요. 다음 스크립트를 HTML에 추가하세요 — `starry-sky-web-worker.js`는 여기에 **포함되지 않는다**는 점에 유의하세요. 대신 `<a-starry-sky>` 태그에서 직접 참조합니다.
+*a-starry-sky.v1.3.1.min.js* 파일과 *assets* 및 *wasm* 폴더를 프로젝트에 복사하세요. 다음 스크립트를 HTML에 추가하세요 — `starry-sky-web-worker.js`는 여기에 **포함되지 않는다**는 점에 유의하세요. 대신 `<a-starry-sky>` 태그에서 직접 참조합니다.
 
 소스에서 직접 빌드하는 경우: 버전은 `src/python/version.txt`에 있습니다(내용은 `1.3.0`뿐입니다). 이 파일을 수정한 뒤 `python3 src/python/make-combined.py`를 실행하세요. 그러면 버전이 붙은 `.js`/`.min.js`가 생성되고, 고정 이름의 `.master.js`/`.master.min.js` 사본을 덮어쓰며, `dist/`에서 이전 버전의 파일을 삭제합니다.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -110,7 +110,7 @@ A-Starry-Sky는 [A-Frame Web Framework](https://aframe.io/)용 하늘 돔입니�
 `<sky-time>` | 상위 태그. 날짜 또는 시간과 관련된 모든 자식 태그를 담습니다. | N/A
 `<sky-date>` | **YEAR-MONTH-DAY HOUR:MINUTE:SECOND** 형식의 현지 날짜-시간 문자열/*2021-03-21 13:45:51*. 시(hour) 값은 0-23 체계를 따릅니다. 0은 오전 12시이고 23은 오후 11시입니다. | 현재 날짜
 `<sky-speed>` | 천문 계산을 빠르게 하거나 느리게 하는 데 쓰이는 시간 배율입니다. | 1.0
-`<sky-utc-offset>` | 이 위치의 UTC 오프셋입니다. 음수 값은 [본초 자오선](https://en.wikipedia.org/wiki/Prime_meridian)의 서쪽을 뜻하며, 경도 값과는 부호가 반대입니다. **UTC 시간은 일광 절약 시간(DST)을 따르지 않습니다.** | -7
+`<sky-utc-offset>` | 이 위치의 UTC 오프셋입니다. 음수 값은 [본초 자오선](https://en.wikipedia.org/wiki/Prime_meridian)의 서쪽을 뜻하며, 경도 값과는 부호가 반대입니다. **UTC 시간은 일광 절약 시간(DST)을 따르지 않습니다.** | `round(longitude / 15)`
 
 `<sky-date>`는 선택한 위치의 **현지 시간**으로 설정하고, `<sky-utc-offset>`은 그 시간대에 맞춰 설정하세요. 예를 들어 뉴욕은 여름에 UTC-4, 겨울에 UTC-5입니다 — DST는 자동으로 적용되지 않습니다.
 

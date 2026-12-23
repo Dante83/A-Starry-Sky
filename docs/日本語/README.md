@@ -45,13 +45,13 @@ A-Starry-Sky は [A-Frame Web Framework](https://aframe.io/) 用のスカイド�
 
 ## インストール
 
-*a-starry-sky.v1.3.0.min.js* と *assets* および *wasm* フォルダをプロジェクトにコピーしてください。以下のスクリプトを HTML に追加します — `starry-sky-web-worker.js` はここには含まれず、代わりに `<a-starry-sky>` タグで直接参照される点に注意してください。
+*a-starry-sky.v1.3.1.min.js* と *assets* および *wasm* フォルダをプロジェクトにコピーしてください。以下のスクリプトを HTML に追加します — `starry-sky-web-worker.js` はここには含まれず、代わりに `<a-starry-sky>` タグで直接参照される点に注意してください。
 
 ソースからのビルド: バージョンは `src/python/version.txt` (中身は `1.3.0` のみ) にあります。これを編集して `python3 src/python/make-combined.py` を実行してください。バージョン付きの `.js`/`.min.js` を書き出し、安定版の `.master.js`/`.master.min.js` のコピーを上書きし、`dist/` から前バージョンのファイルを削除します。
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -110,7 +110,7 @@ A-Starry-Sky は [A-Frame Web Framework](https://aframe.io/) 用のスカイド�
 `<sky-time>` | 親タグ。日付や時刻に関するすべての子タグを含みます。 | N/A
 `<sky-date>` | **YEAR-MONTH-DAY HOUR:MINUTE:SECOND** 形式のローカル日時文字列/*2021-03-21 13:45:51*。時の値は 0-23 時制に基づきます。0 は午前 0 時、23 は午後 11 時です。 | Current Date
 `<sky-speed>` | 天文計算を速めたり遅らせたりするために使われる時間の倍率。 | 1.0
-`<sky-utc-offset>` | この場所の UTC オフセット。負の値は [本初子午線](https://en.wikipedia.org/wiki/Prime_meridian)の西側を表し、経度の値とは符号が逆です。**UTC 時刻は夏時間に従わない点に注意してください** | -7
+`<sky-utc-offset>` | この場所の UTC オフセット。負の値は [本初子午線](https://en.wikipedia.org/wiki/Prime_meridian)の西側を表し、経度の値とは符号が逆です。**UTC 時刻は夏時間に従わない点に注意してください** | `round(longitude / 15)`
 
 `<sky-date>` には選んだ場所の **ローカル時刻** を設定し、`<sky-utc-offset>` をそのタイムゾーンに合わせてください。例えば、ニューヨーク市は UTC-4 (夏) または UTC-5 (冬) です — 夏時間は自動では適用されません。
 

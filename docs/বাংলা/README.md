@@ -45,13 +45,13 @@ A-Starry-Sky হলো [A-Frame Web Framework](https://aframe.io/)-এর জন
 
 ## ইনস্টল করা
 
-*a-starry-sky.v1.3.0.min.js* এবং *assets* ও *wasm* ফোল্ডার আপনার প্রজেক্টে কপি করুন। আপনার HTML-এ নিচের স্ক্রিপ্টগুলো যোগ করুন — লক্ষ্য করুন, `starry-sky-web-worker.js` এখানে **অন্তর্ভুক্ত নয়**; এটি সরাসরি `<a-starry-sky>` ট্যাগে উল্লেখ করা হয়।
+*a-starry-sky.v1.3.1.min.js* এবং *assets* ও *wasm* ফোল্ডার আপনার প্রজেক্টে কপি করুন। আপনার HTML-এ নিচের স্ক্রিপ্টগুলো যোগ করুন — লক্ষ্য করুন, `starry-sky-web-worker.js` এখানে **অন্তর্ভুক্ত নয়**; এটি সরাসরি `<a-starry-sky>` ট্যাগে উল্লেখ করা হয়।
 
 সোর্স থেকে বিল্ড করা: সংস্করণ থাকে `src/python/version.txt`-এ (শুধু `1.3.0`)। এটি সম্পাদনা করে `python3 src/python/make-combined.py` চালান। এতে সংস্করণযুক্ত `.js`/`.min.js` লেখা হয়, স্থির `.master.js`/`.master.min.js` কপিগুলো ওভাররাইট হয়, এবং `dist/` থেকে আগের সংস্করণের ফাইলগুলো মুছে যায়।
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ A-Starry-Sky হলো [A-Frame Web Framework](https://aframe.io/)-এর জন
 `<sky-time>` | প্যারেন্ট ট্যাগ। তারিখ বা সময় সংক্রান্ত সব চাইল্ড ট্যাগ ধারণ করে। | N/A
 `<sky-date>` | স্থানীয় তারিখ-সময়ের স্ট্রিং, ফরম্যাট **YEAR-MONTH-DAY HOUR:MINUTE:SECOND**/*2021-03-21 13:45:51*। ঘণ্টার মান 0-23 পদ্ধতিতে। 0 হলো রাত ১২টা (AM) এবং 23 হলো রাত ১১টা (PM)। | Current Date
 `<sky-speed>` | জ্যোতিষ্ক গণনার গতি বাড়াতে বা কমাতে ব্যবহৃত সময়ের গুণক। | 1.0
-`<sky-utc-offset>` | এই অবস্থানের UTC-অফসেট। দ্রাঘিমাংশের মানের বিপরীতে, ঋণাত্মক মান হলো [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian)-এর পশ্চিমে। **মনে রাখবেন UTC সময় DST অনুসরণ করে না** | -7
+`<sky-utc-offset>` | এই অবস্থানের UTC-অফসেট। দ্রাঘিমাংশের মানের বিপরীতে, ঋণাত্মক মান হলো [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian)-এর পশ্চিমে। **মনে রাখবেন UTC সময় DST অনুসরণ করে না** | `round(longitude / 15)`
 
 `<sky-date>`-তে আপনার নির্বাচিত স্থানের **স্থানীয় সময়** দিন, তারপর `<sky-utc-offset>`-এ সেই টাইমজোনের সাথে মেলান। উদাহরণস্বরূপ, নিউ ইয়র্ক সিটি UTC-4 (গ্রীষ্মকাল) বা UTC-5 (শীতকাল) — DST স্বয়ংক্রিয়ভাবে প্রয়োগ হয় না।
 

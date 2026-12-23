@@ -45,13 +45,13 @@ A-Starry-Sky هو قبة سماء لـ [A-Frame Web Framework](https://aframe.io
 
 ## التثبيت
 
-انسخ *a-starry-sky.v1.3.0.min.js* ومجلدي *assets* و*wasm* إلى مشروعك. أضف السكربتات التالية إلى HTML الخاص بك — لاحظ أن `starry-sky-web-worker.js` **غير مُضمّن هنا**؛ بل يُشار إليه مباشرةً على وسم `<a-starry-sky>`.
+انسخ *a-starry-sky.v1.3.1.min.js* ومجلدي *assets* و*wasm* إلى مشروعك. أضف السكربتات التالية إلى HTML الخاص بك — لاحظ أن `starry-sky-web-worker.js` **غير مُضمّن هنا**؛ بل يُشار إليه مباشرةً على وسم `<a-starry-sky>`.
 
 البناء من المصدر: يوجد الإصدار في `src/python/version.txt` (وهو `1.3.0` فقط). عدّله ثم شغّل `python3 src/python/make-combined.py`. يكتب هذا الملفين `.js`/`.min.js` المرقّمين بالإصدار، ويعيد كتابة نسختي `.master.js`/`.master.min.js` الثابتتين، ويحذف ملفات الإصدار السابق من `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ A-Starry-Sky هو قبة سماء لـ [A-Frame Web Framework](https://aframe.io
 `<sky-time>` | الوسم الأب. يحتوي على جميع الوسوم الفرعية المتعلقة بعناصر التاريخ أو الوقت. | غير متاح
 `<sky-date>` | سلسلة التاريخ والوقت المحليين بالصيغة **السنة-الشهر-اليوم الساعة:الدقيقة:الثانية**/*2021-03-21 13:45:51*. قيم الساعة تعتمد أيضًا على نظام 0-23 ساعة. 0 تعني 12 صباحًا و23 تعني 11 مساءً. | التاريخ الحالي
 `<sky-speed>` | مضاعِف الوقت المستخدم لتسريع الحسابات الفلكية أو إبطائها. | 1.0
-`<sky-utc-offset>` | فرق التوقيت العالمي المنسّق (UTC) لهذا الموقع. القيم السالبة تعني غرب [خط الزوال الرئيسي](https://en.wikipedia.org/wiki/Prime_meridian)، على عكس قيم خط الطول. **لاحظ أن التوقيت العالمي المنسّق لا يتبع التوقيت الصيفي** | -7
+`<sky-utc-offset>` | فرق التوقيت العالمي المنسّق (UTC) لهذا الموقع. القيم السالبة تعني غرب [خط الزوال الرئيسي](https://en.wikipedia.org/wiki/Prime_meridian)، على عكس قيم خط الطول. **لاحظ أن التوقيت العالمي المنسّق لا يتبع التوقيت الصيفي** | `round(longitude / 15)`
 
 اضبط `<sky-date>` على **الوقت المحلي** للموقع الذي اخترته، ثم اضبط `<sky-utc-offset>` ليطابق المنطقة الزمنية هذه. على سبيل المثال، توقيت مدينة نيويورك هو UTC-4 (في الصيف) أو UTC-5 (في الشتاء) — ولا يُطبَّق التوقيت الصيفي تلقائيًا.
 

@@ -45,13 +45,13 @@ Ini dibuat untuk [A-Frame Web Framework](https://aframe.io/) versi 1.8.0+. Ini j
 
 ## Instalasi
 
-Salin *a-starry-sky.v1.3.0.min.js* serta folder *assets* dan *wasm* ke dalam proyek Anda. Tambahkan skrip berikut ke HTML Anda — perhatikan bahwa `starry-sky-web-worker.js` **tidak** disertakan di sini; ia dirujuk langsung pada tag `<a-starry-sky>` sebagai gantinya.
+Salin *a-starry-sky.v1.3.1.min.js* serta folder *assets* dan *wasm* ke dalam proyek Anda. Tambahkan skrip berikut ke HTML Anda — perhatikan bahwa `starry-sky-web-worker.js` **tidak** disertakan di sini; ia dirujuk langsung pada tag `<a-starry-sky>` sebagai gantinya.
 
 Membangun dari sumber: versinya berada di `src/python/version.txt` (hanya `1.3.0`). Ubah berkasnya lalu jalankan `python3 src/python/make-combined.py`. Itu akan menulis `.js`/`.min.js` yang berversi, menimpa salinan stabil `.master.js`/`.master.min.js`, dan menghapus berkas versi sebelumnya dari `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -111,7 +111,7 @@ Perhatikan bahwa bujur di sebelah barat [meridian nol](https://en.wikipedia.org/
 `<sky-time>` | Tag induk. Berisi semua tag anak yang terkait dengan elemen tanggal atau waktu. | N/A
 `<sky-date>` | String tanggal-waktu lokal dengan format **TAHUN-BULAN-HARI JAM:MENIT:DETIK**/*2021-03-21 13:45:51*. Nilai jam juga berdasarkan sistem 0-23 jam. 0 adalah 12 AM dan 23 adalah 11PM. | Tanggal Saat Ini
 `<sky-speed>` | Pengali waktu yang digunakan untuk mempercepat atau memperlambat perhitungan astronomi. | 1.0
-`<sky-utc-offset>` | Selisih UTC untuk lokasi ini. Nilai negatif berada di sebelah barat [meridian nol](https://en.wikipedia.org/wiki/Prime_meridian), berlawanan dengan nilai bujur. **Perhatikan bahwa waktu UTC tidak mengikuti DST (waktu musim panas)** | -7
+`<sky-utc-offset>` | Selisih UTC untuk lokasi ini. Nilai negatif berada di sebelah barat [meridian nol](https://en.wikipedia.org/wiki/Prime_meridian), berlawanan dengan nilai bujur. **Perhatikan bahwa waktu UTC tidak mengikuti DST (waktu musim panas)** | `round(longitude / 15)`
 
 Atur `<sky-date>` ke **waktu lokal** untuk lokasi yang Anda pilih, lalu atur `<sky-utc-offset>` agar sesuai dengan zona waktu tersebut. Misalnya, New York City adalah UTC-4 (musim panas) atau UTC-5 (musim dingin) — DST tidak diterapkan secara otomatis.
 

@@ -45,13 +45,13 @@ Dies ist für das [A-Frame Web Framework](https://aframe.io/) ab Version 1.8.0+ 
 
 ## Installation
 
-Kopiere *a-starry-sky.v1.3.0.min.js* sowie die Ordner *assets* und *wasm* in dein Projekt. Füge die folgenden Skripte in dein HTML ein — beachte, dass `starry-sky-web-worker.js` **hier nicht** enthalten ist; es wird stattdessen direkt im `<a-starry-sky>`-Tag referenziert.
+Kopiere *a-starry-sky.v1.3.1.min.js* sowie die Ordner *assets* und *wasm* in dein Projekt. Füge die folgenden Skripte in dein HTML ein — beachte, dass `starry-sky-web-worker.js` **hier nicht** enthalten ist; es wird stattdessen direkt im `<a-starry-sky>`-Tag referenziert.
 
 Aus dem Quellcode bauen: Die Version steht in `src/python/version.txt` (nur `1.3.0`). Bearbeite sie und führe `python3 src/python/make-combined.py` aus. Das schreibt die versionierten `.js`/`.min.js`-Dateien, überschreibt die stabilen Kopien `.master.js`/`.master.min.js` und entfernt die Dateien der vorherigen Version aus `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
@@ -110,7 +110,7 @@ Beachte, dass Längengrade westlich des [Nullmeridians](https://en.wikipedia.org
 `<sky-time>` | Übergeordnetes Tag. Enthält alle untergeordneten Tags, die sich auf Datum oder Uhrzeit beziehen. | N/A
 `<sky-date>` | Der lokale Datums-/Zeit-String im Format **JAHR-MONAT-TAG STUNDE:MINUTE:SEKUNDE**/*2021-03-21 13:45:51*. Stundenwerte basieren ebenfalls auf einem 0–23-Stunden-System. 0 ist 12 Uhr nachts und 23 ist 23 Uhr. | Aktuelles Datum
 `<sky-speed>` | Der Zeitmultiplikator, mit dem die astronomischen Berechnungen beschleunigt oder verlangsamt werden. | 1.0
-`<sky-utc-offset>` | Die UTC-Abweichung für diesen Standort. Negative Werte liegen westlich des [Nullmeridians](https://en.wikipedia.org/wiki/Prime_meridian), anders als bei den Längengradwerten. **Beachte, dass die UTC-Zeit der Sommerzeit nicht folgt** | -7
+`<sky-utc-offset>` | Die UTC-Abweichung für diesen Standort. Negative Werte liegen westlich des [Nullmeridians](https://en.wikipedia.org/wiki/Prime_meridian), anders als bei den Längengradwerten. **Beachte, dass die UTC-Zeit der Sommerzeit nicht folgt** | `round(longitude / 15)`
 
 Setze `<sky-date>` auf die **Ortszeit** für deinen gewählten Standort und dann `<sky-utc-offset>` auf die passende Zeitzone. New York City zum Beispiel hat UTC-4 (Sommer) oder UTC-5 (Winter) — die Sommerzeit wird nicht automatisch angewendet.
 
