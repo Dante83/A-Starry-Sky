@@ -19,13 +19,14 @@ StarrySky = {
   },
   Renderers: {},
   Methods: {
-    getSunPosition: () => {return new Vector3();},
-    getMoonPosition: () => {return new Vector3();},
+    getSunPosition: () => {return new THREE.Vector3();},
+    getMoonPosition: () => {return new THREE.Vector3();},
     getSunRadius: () => {return 0.0;},
     getMoonRadius: () => {return 0.0;},
-    getDominantLightColor: () => {return new Vector3();},
+    getDominantLightColor: () => {return new THREE.Color(0.0, 0.0, 0.0);},
     getDominantLightIntensity: () => {return 0.0;},
     getIsDominantLightSun: () => {return false;},
+    getDominantLightDirection: (out) => {return (out || new THREE.Vector3()).set(0.0, 0.0, 0.0);},
     getAmbientLights: () => {return {
       x: null,
       y: null,

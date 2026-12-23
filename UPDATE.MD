@@ -1,6 +1,7 @@
 **Version 1.3.1**
 * A missing `<sky-utc-offset>` now defaults to the longitude's time zone, `round(longitude / 15)`, instead of UTC-7.
 * `<sky-atmosphere-height>` is now read; it was silently ignored.
+* `StarrySky.Methods` getters no longer throw when called before the sky is ready.
 
 **Version 1.3.0**
 * Collapsed the five lunar maps and the three star-data LUTs into texture arrays. The moon pass asked for 19 texture units against WebGL2's guaranteed 16, so it could not link at all on integrated graphics; it now needs 13, and the sky pass 11.
