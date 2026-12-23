@@ -88,13 +88,14 @@ class SkyAtmosphericParameters extends HTMLElement {
       const cameraHeightTags = self.getElementsByTagName('sky-camera-height');
       const ozonePercentOfRayleighTags = self.getElementsByTagName('sky-ozone-percent-of-rayleigh');
       const radiusOfEarthTags = self.getElementsByTagName('sky-radius-of-earth');
+      const atmosphereHeightTags = self.getElementsByTagName('sky-atmosphere-height');
       const sunIntensityTags = self.getElementsByTagName('sky-sun-intensity');
       const moonIntensityTags = self.getElementsByTagName('sky-moon-intensity');
 
       [mieDirectionalGTags, sunAngularDiameterTags, moonAngularDiameterTags,
       mieScaleHeightTags, rayleighScaleHeightTags, numberOfRayStepTags, numberOfScatteringOrderTags,
       numberOfLUTGatheringStepsTags, cameraHeightTags, ozonePercentOfRayleighTags,
-      radiusOfEarthTags, sunIntensityTags, moonIntensityTags].forEach(function(tags){
+      radiusOfEarthTags, atmosphereHeightTags, sunIntensityTags, moonIntensityTags].forEach(function(tags){
         if(tags.length > 1){
           console.error(`The <sky-parameters> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
         }
@@ -127,6 +128,7 @@ class SkyAtmosphericParameters extends HTMLElement {
       dataRef.cameraHeight = cameraHeightTags.length > 0 ? parseFloat(cameraHeightTags[0].innerHTML) : dataRef.cameraHeight;
       dataRef.ozonePercentOfRayleigh = ozonePercentOfRayleighTags.length > 0 ? parseFloat(ozonePercentOfRayleighTags[0].innerHTML) : dataRef.ozonePercentOfRayleigh;
       dataRef.radiusOfEarth = radiusOfEarthTags.length > 0 ? parseFloat(radiusOfEarthTags[0].innerHTML) : dataRef.radiusOfEarth;
+      dataRef.atmosphereHeight = atmosphereHeightTags.length > 0 ? parseFloat(atmosphereHeightTags[0].innerHTML) : dataRef.atmosphereHeight;
       dataRef.solarIntensity = sunIntensityTags.length > 0 ? parseFloat(sunIntensityTags[0].innerHTML) : dataRef.solarIntensity;
       dataRef.lunarMaxIntensity = moonIntensityTags.length > 0 ? parseFloat(moonIntensityTags[0].innerHTML) : dataRef.lunarMaxIntensity;
 
@@ -143,6 +145,7 @@ class SkyAtmosphericParameters extends HTMLElement {
       dataRef.cameraHeight = clampAndWarn(dataRef.cameraHeight, 0.0, Infinity, '<sky-camera-height>');
       dataRef.ozonePercentOfRayleigh = clampAndWarn(dataRef.ozonePercentOfRayleigh, 0.0, 1.0, '<sky-ozone-percent-of-rayleigh>');
       dataRef.radiusOfEarth = clampAndWarn(dataRef.radiusOfEarth, 0.1, Infinity, '<sky-radius-of-earth>');
+      dataRef.atmosphereHeight = clampAndWarn(dataRef.atmosphereHeight, 0.1, Infinity, '<sky-atmosphere-height>');
       dataRef.solarIntensity = clampAndWarn(dataRef.solarIntensity, 0.0, Infinity, '<sky-sun-intensity>');
       dataRef.lunarMaxIntensity = clampAndWarn(dataRef.lunarMaxIntensity, 0.0, Infinity, '<sky-moon-intensity>');
 

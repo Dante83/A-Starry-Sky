@@ -263,18 +263,18 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
     <sky-atmospheric-parameters>
       <!-- สังเกตว่าดาวอังคารกระเจิงแสงสีแดงได้มากกว่า -->
       <sky-rayleigh-beta>
-        <sky-parameters-color-red>19.918E-3</sky-parameters-color-red>
-        <sky-parameters-color-green>13.577E-3</sky-parameters-color-green>
-        <sky-parameters-color-blue>5.57E-3</sky-parameters-color-blue>
+        <sky-parameters-color-red>50E-3</sky-parameters-color-red>
+        <sky-parameters-color-green>34E-3</sky-parameters-color-green>
+        <sky-parameters-color-blue>14E-3</sky-parameters-color-blue>
       </sky-rayleigh-beta>
-      <sky-rayleigh-scale-height>30.0</sky-rayleigh-scale-height>
+      <sky-rayleigh-scale-height>11.0</sky-rayleigh-scale-height>
 
       <!-- การปรับแต่ง mie บางอย่างก็ช่วยได้เช่นกัน -->
       <sky-mie-directional-g>0.9</sky-mie-directional-g>
       <sky-mie-beta>
-        <sky-parameters-color-red>10.0E-3</sky-parameters-color-red>
-        <sky-parameters-color-green>10.0E-3</sky-parameters-color-green>
-        <sky-parameters-color-blue>10.0E-3</sky-parameters-color-blue>
+        <sky-parameters-color-red>1.8E-3</sky-parameters-color-red>
+        <sky-parameters-color-green>1.8E-3</sky-parameters-color-green>
+        <sky-parameters-color-blue>1.8E-3</sky-parameters-color-blue>
       </sky-mie-beta>
       <sky-mie-scale-height>2.0</sky-mie-scale-height>
 
@@ -283,7 +283,7 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 
       <!-- เอาล่ะ ในกรณีของเรา คือดาวอังคาร... -->
       <sky-radius-of-earth>3389.5</sky-radius-of-earth>
-      <sky-atmosphere-height>10.8</sky-atmosphere-height>
+      <sky-atmosphere-height>80.0</sky-atmosphere-height>
 
       <!-- ดวงอาทิตย์มีขนาดเล็กลง และดวงจันทร์เราสามารถตัดออกไปได้ทั้งหมด -->
       <sky-sun-angular-diameter>0.35</sky-sun-angular-diameter>

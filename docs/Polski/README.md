@@ -263,18 +263,18 @@ To jednak nie jest zbyt ekscytujące. Spróbujmy czegoś nieco szalonego. Podą�
     <sky-atmospheric-parameters>
       <!-- Zauważ, że Mars rozprasza bardziej czerwone światło -->
       <sky-rayleigh-beta>
-        <sky-parameters-color-red>19.918E-3</sky-parameters-color-red>
-        <sky-parameters-color-green>13.577E-3</sky-parameters-color-green>
-        <sky-parameters-color-blue>5.57E-3</sky-parameters-color-blue>
+        <sky-parameters-color-red>50E-3</sky-parameters-color-red>
+        <sky-parameters-color-green>34E-3</sky-parameters-color-green>
+        <sky-parameters-color-blue>14E-3</sky-parameters-color-blue>
       </sky-rayleigh-beta>
-      <sky-rayleigh-scale-height>30.0</sky-rayleigh-scale-height>
+      <sky-rayleigh-scale-height>11.0</sky-rayleigh-scale-height>
 
       <!-- Kilka zmian w Mie też pomaga -->
       <sky-mie-directional-g>0.9</sky-mie-directional-g>
       <sky-mie-beta>
-        <sky-parameters-color-red>10.0E-3</sky-parameters-color-red>
-        <sky-parameters-color-green>10.0E-3</sky-parameters-color-green>
-        <sky-parameters-color-blue>10.0E-3</sky-parameters-color-blue>
+        <sky-parameters-color-red>1.8E-3</sky-parameters-color-red>
+        <sky-parameters-color-green>1.8E-3</sky-parameters-color-green>
+        <sky-parameters-color-blue>1.8E-3</sky-parameters-color-blue>
       </sky-mie-beta>
       <sky-mie-scale-height>2.0</sky-mie-scale-height>
 
@@ -283,7 +283,7 @@ To jednak nie jest zbyt ekscytujące. Spróbujmy czegoś nieco szalonego. Podą�
 
       <!-- No cóż, w naszym przypadku — Mars... -->
       <sky-radius-of-earth>3389.5</sky-radius-of-earth>
-      <sky-atmosphere-height>10.8</sky-atmosphere-height>
+      <sky-atmosphere-height>80.0</sky-atmosphere-height>
 
       <!-- Słońce jest mniejsze, a Księżyc możemy w ogóle usunąć -->
       <sky-sun-angular-diameter>0.35</sky-sun-angular-diameter>
