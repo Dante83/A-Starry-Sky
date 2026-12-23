@@ -2187,13 +2187,14 @@ StarrySky = {
   },
   Renderers: {},
   Methods: {
-    getSunPosition: () => {return new Vector3();},
-    getMoonPosition: () => {return new Vector3();},
+    getSunPosition: () => {return new THREE.Vector3();},
+    getMoonPosition: () => {return new THREE.Vector3();},
     getSunRadius: () => {return 0.0;},
     getMoonRadius: () => {return 0.0;},
-    getDominantLightColor: () => {return new Vector3();},
+    getDominantLightColor: () => {return new THREE.Color(0.0, 0.0, 0.0);},
     getDominantLightIntensity: () => {return 0.0;},
     getIsDominantLightSun: () => {return false;},
+    getDominantLightDirection: (out) => {return (out || new THREE.Vector3()).set(0.0, 0.0, 0.0);},
     getAmbientLights: () => {return {
       x: null,
       y: null,
@@ -8803,6 +8804,24 @@ StarrySky.HTMLTagUtils.clampAndWarn = function(inValue, minValue, maxValue, tagN
   return result;
 };
 
+//Parse a sky tag once the document can be read, whether the script and the tag
+//arrived before DOMContentLoaded or long after it.
+StarrySky.HTMLTagUtils.parseWhenReady = function(tag, parse){
+  const run = function(){
+    //A tag moved in the DOM connects again, but is only read once
+    if(!tag.skyDataLoaded && tag.isConnected){
+      parse();
+    }
+  };
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', run, {once: true});
+  }
+  else{
+    //Still wait a tick, so children appended right after the tag are there
+    setTimeout(run, 0);
+  }
+};
+
 //Child classes
 window.customElements.define('sky-moon-diffuse-map', class extends HTMLElement{});
 window.customElements.define('sky-moon-normal-map', class extends HTMLElement{});
@@ -8912,7 +8931,7 @@ class SkyAssetsDir extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Check this this has a parent sky-assets-dir
       self.isRoot = self.parentElement.nodeName.toLowerCase() !== 'sky-assets-dir';
       let path = 'dir' in self.attributes ? self.attributes.dir.value : '/';
@@ -9061,7 +9080,7 @@ class SkyAssetsDir extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
 
     this.loaded = true;
@@ -9138,7 +9157,7 @@ class SkyLighting extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       const dataRef = self.data;
 
       //Get child tags and acquire their values.
@@ -9358,7 +9377,7 @@ class SkyLighting extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   };
 }
@@ -9435,7 +9454,7 @@ class SkyAtmosphericParameters extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -9454,13 +9473,14 @@ class SkyAtmosphericParameters extends HTMLElement {
       const cameraHeightTags = self.getElementsByTagName('sky-camera-height');
       const ozonePercentOfRayleighTags = self.getElementsByTagName('sky-ozone-percent-of-rayleigh');
       const radiusOfEarthTags = self.getElementsByTagName('sky-radius-of-earth');
+      const atmosphereHeightTags = self.getElementsByTagName('sky-atmosphere-height');
       const sunIntensityTags = self.getElementsByTagName('sky-sun-intensity');
       const moonIntensityTags = self.getElementsByTagName('sky-moon-intensity');
 
       [mieDirectionalGTags, sunAngularDiameterTags, moonAngularDiameterTags,
       mieScaleHeightTags, rayleighScaleHeightTags, numberOfRayStepTags, numberOfScatteringOrderTags,
       numberOfLUTGatheringStepsTags, cameraHeightTags, ozonePercentOfRayleighTags,
-      radiusOfEarthTags, sunIntensityTags, moonIntensityTags].forEach(function(tags){
+      radiusOfEarthTags, atmosphereHeightTags, sunIntensityTags, moonIntensityTags].forEach(function(tags){
         if(tags.length > 1){
           console.error(`The <sky-parameters> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
         }
@@ -9474,8 +9494,8 @@ class SkyAtmosphericParameters extends HTMLElement {
           const greenTags = tags[0].getElementsByTagName('sky-parameters-color-green');
           const blueTags = tags[0].getElementsByTagName('sky-parameters-color-blue');
           [redTags, greenTags, blueTags].forEach(function(colorTags){
-            if(tags.length !== 1){
-              console.error(`The <${tags[0].tagName}> tag must contain 1 and only 1 tag of type <${colorTags[0].tagName}>. ${colorTags.length} found.`);
+            if(colorTags.length > 1){
+              console.error(`The <${tags[0].tagName}> tag can only contain 1 tag of type <${colorTags[0].tagName}>. ${colorTags.length} found.`);
             }
           });
         }
@@ -9493,6 +9513,7 @@ class SkyAtmosphericParameters extends HTMLElement {
       dataRef.cameraHeight = cameraHeightTags.length > 0 ? parseFloat(cameraHeightTags[0].innerHTML) : dataRef.cameraHeight;
       dataRef.ozonePercentOfRayleigh = ozonePercentOfRayleighTags.length > 0 ? parseFloat(ozonePercentOfRayleighTags[0].innerHTML) : dataRef.ozonePercentOfRayleigh;
       dataRef.radiusOfEarth = radiusOfEarthTags.length > 0 ? parseFloat(radiusOfEarthTags[0].innerHTML) : dataRef.radiusOfEarth;
+      dataRef.atmosphereHeight = atmosphereHeightTags.length > 0 ? parseFloat(atmosphereHeightTags[0].innerHTML) : dataRef.atmosphereHeight;
       dataRef.solarIntensity = sunIntensityTags.length > 0 ? parseFloat(sunIntensityTags[0].innerHTML) : dataRef.solarIntensity;
       dataRef.lunarMaxIntensity = moonIntensityTags.length > 0 ? parseFloat(moonIntensityTags[0].innerHTML) : dataRef.lunarMaxIntensity;
 
@@ -9509,6 +9530,7 @@ class SkyAtmosphericParameters extends HTMLElement {
       dataRef.cameraHeight = clampAndWarn(dataRef.cameraHeight, 0.0, Infinity, '<sky-camera-height>');
       dataRef.ozonePercentOfRayleigh = clampAndWarn(dataRef.ozonePercentOfRayleigh, 0.0, 1.0, '<sky-ozone-percent-of-rayleigh>');
       dataRef.radiusOfEarth = clampAndWarn(dataRef.radiusOfEarth, 0.1, Infinity, '<sky-radius-of-earth>');
+      dataRef.atmosphereHeight = clampAndWarn(dataRef.atmosphereHeight, 0.1, Infinity, '<sky-atmosphere-height>');
       dataRef.solarIntensity = clampAndWarn(dataRef.solarIntensity, 0.0, Infinity, '<sky-sun-intensity>');
       dataRef.lunarMaxIntensity = clampAndWarn(dataRef.lunarMaxIntensity, 0.0, Infinity, '<sky-moon-intensity>');
 
@@ -9558,7 +9580,7 @@ class SkyAtmosphericParameters extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   };
 }
@@ -9589,7 +9611,7 @@ class SkyLocation extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data ref
       const dataRef = self.data;
 
@@ -9624,7 +9646,7 @@ class SkyLocation extends HTMLElement {
       dataRef.latitude = dataRef.latitude != null ? clampAndWarn(dataRef.latitude, -90.0, 90.0, '<sky-latitude>') : null;
       dataRef.longitude = dataRef.longitude != null ? clampAndWarn(dataRef.longitude, -180.0, 180.0, '<sky-longitude>') : null;
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   };
 }
@@ -9649,7 +9671,7 @@ StarrySky.DefaultData.time;
               [now.getHours(),
                now.getMinutes(),
                now.getSeconds()].join(':'),
-    utcOffset: 7,
+    utcOffset: null, //Derived from the longitude in AssetManager
     speed: 1.0
   };
 })();
@@ -9668,7 +9690,7 @@ class SkyTime extends HTMLElement {
     this.style.display = "none";
 
     let self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Get child tags and acquire their values.
       let skyDateTags = self.getElementsByTagName('sky-date');
       let speedTags = self.getElementsByTagName('sky-speed');
@@ -9690,7 +9712,7 @@ class SkyTime extends HTMLElement {
       self.data.utcOffset = self.data.utcOffset != null ? clampAndWarn(self.data.utcOffset, -14.0, 12.0, '<sky-utc-offset>') : null;
       self.data.speed = self.data.speed != null ? clampAndWarn(self.data.speed, 0.0, 10000.0, '<sky-speed>') : null;
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   };
 }
@@ -9768,7 +9790,7 @@ class SkyAurora extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -9884,7 +9906,7 @@ class SkyAurora extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   }
 };
@@ -9957,7 +9979,7 @@ class SkyClouds extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -10031,7 +10053,7 @@ class SkyClouds extends HTMLElement {
       dataRef.velocity.y = velocityDataY;
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   }
 }
@@ -10064,7 +10086,7 @@ class SkyMilkyWay extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -10088,7 +10110,7 @@ class SkyMilkyWay extends HTMLElement {
       dataRef.milkyWayIntensity = clampAndWarn(dataRef.milkyWayIntensity, 0.0, Infinity, '<sky-milky-way-intensity>');
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   }
 };
@@ -10255,7 +10277,7 @@ class SkyHalos extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -10328,7 +10350,7 @@ class SkyHalos extends HTMLElement {
       });
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   }
 };
@@ -13982,21 +14004,26 @@ StarrySky.LightingManager = function(skyDirector){
       // The LUT was baked with the dominant source on world +X. Rotate the X/Z hemi
       // lights' positions to match the dominant light's actual azimuth so the bake-time
       // +X color falls in the right world direction. Y stays at +Y (the bake is symmetric
-      // around the Y axis for vertical zenith). Position is computed as a fade-weighted
+      // around the Y axis for vertical zenith). Position is computed as a brightness-weighted
       // blend of sun and moon azimuths so the rotation interpolates smoothly through
       // dawn/dusk when both sources are partial.
       const sunAz_x  = skyState.sun.position.x;
       const sunAz_z  = skyState.sun.position.z;
       const moonAz_x = skyState.moon.position.x;
       const moonAz_z = skyState.moon.position.z;
-      const sFade = Math.max(0.0001, skyState.sun.horizonFade);
-      const mFade = Math.max(0.0001, skyState.moon.horizonFade);
-      let azX = sunAz_x * sFade + moonAz_x * mFade;
-      let azZ = sunAz_z * sFade + moonAz_z * mFade;
+      //Weighted by the sky light each one adds (the constant SH band), so a faint
+      //daytime moon barely turns the ambient away from the sun
+      const sunLight = sunSample[0] * sunWeightR + sunSample[1] * sunWeightG + sunSample[2] * sunWeightB;
+      const moonLight = moonSample[0] * moonWeightR + moonSample[1] * moonWeightG + moonSample[2] * moonWeightB;
+      const sShare = Math.max(0.000001, sunLight);
+      const mShare = Math.max(0.000001, moonLight);
+      let azX = sunAz_x * sShare + moonAz_x * mShare;
+      let azZ = sunAz_z * sShare + moonAz_z * mShare;
       const azNorm = Math.sqrt(azX*azX + azZ*azZ) || 1.0;
       azX /= azNorm; azZ /= azNorm;
-      self.xAxisHemisphericalLight.position.set(azX,  0, azZ);
-      self.zAxisHemisphericalLight.position.set(-azZ, 0, azX);
+      //Azimuth is in sky coordinates; world = (-z, y, -x), as in placeSourceLight
+      self.xAxisHemisphericalLight.position.set(-azZ, 0, -azX);
+      self.zAxisHemisphericalLight.position.set(-azX, 0, azZ);
 
       self.xAxisHemisphericalLight.color.setRGB(hemi[0], hemi[1], hemi[2]);
       self.yAxisHemisphericalLight.color.setRGB(hemi[3], hemi[4], hemi[5]);
@@ -14910,6 +14937,10 @@ StarrySky.AssetManager = function(skyDirector){
       const defaultValues = self.starrySkyComponent.defaultValues;
       self.data.skyLocationData = self.hasSkyLocationTag ? self.skyLocationTag.data : defaultValues.location;
       self.data.skyTimeData = self.hasSkyTimeTag ? self.skyTimeTag.data : defaultValues.time;
+      if(self.data.skyTimeData.utcOffset === null){
+        //Stored negated, like <sky-utc-offset>: hours to add to local time to get UTC
+        self.data.skyTimeData.utcOffset = -Math.round(self.data.skyLocationData.longitude / 15.0);
+      }
       self.data.skyAtmosphericParameters = self.hasSkyAtmosphericParametersTag ? self.skyAtmosphericParametersTag.data : defaultValues.skyAtmosphericParameters;
       self.data.skyLighting = self.hasSkyLightingTag ? self.skyLightingTag.data : defaultValues.lighting;
       self.data.skyAurora = self.hasAuroraTag ? self.skyAuroraTag.data : defaultValues.skyAurora;
@@ -14927,20 +14958,25 @@ StarrySky.AssetManager = function(skyDirector){
   //This is the function that gets called each time our data loads.
   //In the event that we have loaded everything the number of tags should
   //equal the number of events.
-  let checkIfNeedsToLoadSkyData = function(e = false){
+  let checkIfNeedsToLoadSkyData = function(){
     self.skyDataSetsLoaded += 1;
     if(self.skyDataSetsLoaded >= self.skyDataSetsLength){
-      if(!e || (e.nodeName.toLowerCase() !== "sky-assets-dir" || e.isRoot)){
-        self.loadSkyData();
-      }
+      self.loadSkyData();
     }
   };
 
   //Closure to simplify our code below to avoid code duplication.
   function checkIfAllHTMLDataLoaded(tag){
-    if(!tag.skyDataLoaded || !checkIfNeedsToLoadSkyData()){
-      //Tags still yet exist to be loaded? Add a listener for the next event
-      tag.addEventListener('Sky-Data-Loaded', checkIfNeedsToLoadSkyData);
+    if(tag.skyDataLoaded){
+      checkIfNeedsToLoadSkyData();
+    }
+    else{
+      //Count each tag once, ignoring events bubbling up from nested tags
+      tag.addEventListener('Sky-Data-Loaded', function(e){
+        if(e.target === tag){
+          checkIfNeedsToLoadSkyData();
+        }
+      });
     }
   }
 
@@ -15807,8 +15843,8 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.exposureVariables.sunHorizonFade = self.rotatedAstroDependentValues[0];
       self.exposureVariables.moonHorizonFade = self.rotatedAstroDependentValues[1];
       let skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
-      transferableSkyIntialLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
-      transferableIntialSkyLightingFloat32Array = new Float32Array(transferableSkyIntialLightingBuffer);
+      const transferableSkyIntialLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
+      const transferableIntialSkyLightingFloat32Array = new Float32Array(transferableSkyIntialLightingBuffer);
       self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, transferableIntialSkyLightingFloat32Array);
 
       //Determine if our sun is the dominant light source when we start
@@ -15833,7 +15869,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.exposureVariables.moonHorizonFade = self.rotatedAstroDependentValues[1];
       skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
       self.transferableSkyFinalLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
-      self.transferableSkyFinalLightingFloat32Array = new Float32Array(transferableSkyIntialLightingBuffer);
+      self.transferableSkyFinalLightingFloat32Array = new Float32Array(self.transferableSkyFinalLightingBuffer);
       self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, self.transferableSkyFinalLightingFloat32Array);
 
       //Get the look at target for our camera to see where we are looking
@@ -16041,4 +16077,10 @@ AFRAME.registerComponent('starryskywrapper', {
   tick: function(time, timeDelta){
     /*Do Nothing*/
   }
+});
+
+//A sky that was on the page before these scripts loaded was set up before this
+//component existed, so attach it now
+document.querySelectorAll('a-starry-sky').forEach(function(el){
+  el.setAttribute('starryskywrapper', '');
 });
