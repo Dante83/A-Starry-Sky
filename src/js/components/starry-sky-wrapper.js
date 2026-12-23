@@ -10,3 +10,9 @@ AFRAME.registerComponent('starryskywrapper', {
     /*Do Nothing*/
   }
 });
+
+//A sky that was on the page before these scripts loaded was set up before this
+//component existed, so attach it now
+document.querySelectorAll('a-starry-sky').forEach(function(el){
+  el.setAttribute('starryskywrapper', '');
+});

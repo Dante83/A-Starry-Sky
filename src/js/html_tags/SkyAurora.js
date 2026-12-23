@@ -70,7 +70,7 @@ class SkyAurora extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data Ref
       const dataRef = self.data;
 
@@ -186,7 +186,7 @@ class SkyAurora extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   }
 };

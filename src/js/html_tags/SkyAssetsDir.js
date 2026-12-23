@@ -107,7 +107,7 @@ class SkyAssetsDir extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Check this this has a parent sky-assets-dir
       self.isRoot = self.parentElement.nodeName.toLowerCase() !== 'sky-assets-dir';
       let path = 'dir' in self.attributes ? self.attributes.dir.value : '/';
@@ -256,7 +256,7 @@ class SkyAssetsDir extends HTMLElement {
       }
 
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
 
     this.loaded = true;

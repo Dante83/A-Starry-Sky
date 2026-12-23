@@ -11,3 +11,21 @@ StarrySky.HTMLTagUtils.clampAndWarn = function(inValue, minValue, maxValue, tagN
   }
   return result;
 };
+
+//Parse a sky tag once the document can be read, whether the script and the tag
+//arrived before DOMContentLoaded or long after it.
+StarrySky.HTMLTagUtils.parseWhenReady = function(tag, parse){
+  const run = function(){
+    //A tag moved in the DOM connects again, but is only read once
+    if(!tag.skyDataLoaded && tag.isConnected){
+      parse();
+    }
+  };
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', run, {once: true});
+  }
+  else{
+    //Still wait a tick, so children appended right after the tag are there
+    setTimeout(run, 0);
+  }
+};

@@ -23,7 +23,7 @@ class SkyLocation extends HTMLElement {
     this.style.display = "none";
 
     const self = this;
-    document.addEventListener('DOMContentLoaded', function(evt){
+    StarrySky.HTMLTagUtils.parseWhenReady(self, function(){
       //Data ref
       const dataRef = self.data;
 
@@ -58,7 +58,7 @@ class SkyLocation extends HTMLElement {
       dataRef.latitude = dataRef.latitude != null ? clampAndWarn(dataRef.latitude, -90.0, 90.0, '<sky-latitude>') : null;
       dataRef.longitude = dataRef.longitude != null ? clampAndWarn(dataRef.longitude, -180.0, 180.0, '<sky-longitude>') : null;
       self.skyDataLoaded = true;
-      document.dispatchEvent(new Event('Sky-Data-Loaded'));
+      self.dispatchEvent(new Event('Sky-Data-Loaded', {bubbles: true}));
     });
   };
 }

@@ -762,20 +762,25 @@ StarrySky.AssetManager = function(skyDirector){
   //This is the function that gets called each time our data loads.
   //In the event that we have loaded everything the number of tags should
   //equal the number of events.
-  let checkIfNeedsToLoadSkyData = function(e = false){
+  let checkIfNeedsToLoadSkyData = function(){
     self.skyDataSetsLoaded += 1;
     if(self.skyDataSetsLoaded >= self.skyDataSetsLength){
-      if(!e || (e.nodeName.toLowerCase() !== "sky-assets-dir" || e.isRoot)){
-        self.loadSkyData();
-      }
+      self.loadSkyData();
     }
   };
 
   //Closure to simplify our code below to avoid code duplication.
   function checkIfAllHTMLDataLoaded(tag){
-    if(!tag.skyDataLoaded || !checkIfNeedsToLoadSkyData()){
-      //Tags still yet exist to be loaded? Add a listener for the next event
-      tag.addEventListener('Sky-Data-Loaded', checkIfNeedsToLoadSkyData);
+    if(tag.skyDataLoaded){
+      checkIfNeedsToLoadSkyData();
+    }
+    else{
+      //Count each tag once, ignoring events bubbling up from nested tags
+      tag.addEventListener('Sky-Data-Loaded', function(e){
+        if(e.target === tag){
+          checkIfNeedsToLoadSkyData();
+        }
+      });
     }
   }
 
