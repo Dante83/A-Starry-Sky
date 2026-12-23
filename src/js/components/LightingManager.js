@@ -548,21 +548,26 @@ StarrySky.LightingManager = function(skyDirector){
       // The LUT was baked with the dominant source on world +X. Rotate the X/Z hemi
       // lights' positions to match the dominant light's actual azimuth so the bake-time
       // +X color falls in the right world direction. Y stays at +Y (the bake is symmetric
-      // around the Y axis for vertical zenith). Position is computed as a fade-weighted
+      // around the Y axis for vertical zenith). Position is computed as a brightness-weighted
       // blend of sun and moon azimuths so the rotation interpolates smoothly through
       // dawn/dusk when both sources are partial.
       const sunAz_x  = skyState.sun.position.x;
       const sunAz_z  = skyState.sun.position.z;
       const moonAz_x = skyState.moon.position.x;
       const moonAz_z = skyState.moon.position.z;
-      const sFade = Math.max(0.0001, skyState.sun.horizonFade);
-      const mFade = Math.max(0.0001, skyState.moon.horizonFade);
-      let azX = sunAz_x * sFade + moonAz_x * mFade;
-      let azZ = sunAz_z * sFade + moonAz_z * mFade;
+      //Weighted by the sky light each one adds (the constant SH band), so a faint
+      //daytime moon barely turns the ambient away from the sun
+      const sunLight = sunSample[0] * sunWeightR + sunSample[1] * sunWeightG + sunSample[2] * sunWeightB;
+      const moonLight = moonSample[0] * moonWeightR + moonSample[1] * moonWeightG + moonSample[2] * moonWeightB;
+      const sShare = Math.max(0.000001, sunLight);
+      const mShare = Math.max(0.000001, moonLight);
+      let azX = sunAz_x * sShare + moonAz_x * mShare;
+      let azZ = sunAz_z * sShare + moonAz_z * mShare;
       const azNorm = Math.sqrt(azX*azX + azZ*azZ) || 1.0;
       azX /= azNorm; azZ /= azNorm;
-      self.xAxisHemisphericalLight.position.set(azX,  0, azZ);
-      self.zAxisHemisphericalLight.position.set(-azZ, 0, azX);
+      //Azimuth is in sky coordinates; world = (-z, y, -x), as in placeSourceLight
+      self.xAxisHemisphericalLight.position.set(-azZ, 0, -azX);
+      self.zAxisHemisphericalLight.position.set(-azX, 0, azZ);
 
       self.xAxisHemisphericalLight.color.setRGB(hemi[0], hemi[1], hemi[2]);
       self.yAxisHemisphericalLight.color.setRGB(hemi[3], hemi[4], hemi[5]);
