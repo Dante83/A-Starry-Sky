@@ -5,6 +5,7 @@
 * The first metering survey no longer overwrites its initial reading with its final one.
 * The sky now starts when its script or tags are added after the page has loaded.
 * The ambient lights now face the sun and moon: their warm side could be up to 180 degrees off, and a faint daytime moon pulled it away from the sun.
+* Duplicate color tags, such as two `<sky-parameters-color-red>`, are now reported.
 
 **Version 1.3.0**
 * Collapsed the five lunar maps and the three star-data LUTs into texture arrays. The moon pass asked for 19 texture units against WebGL2's guaranteed 16, so it could not link at all on integrated graphics; it now needs 13, and the sky pass 11.

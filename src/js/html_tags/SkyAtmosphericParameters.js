@@ -109,8 +109,8 @@ class SkyAtmosphericParameters extends HTMLElement {
           const greenTags = tags[0].getElementsByTagName('sky-parameters-color-green');
           const blueTags = tags[0].getElementsByTagName('sky-parameters-color-blue');
           [redTags, greenTags, blueTags].forEach(function(colorTags){
-            if(tags.length !== 1){
-              console.error(`The <${tags[0].tagName}> tag must contain 1 and only 1 tag of type <${colorTags[0].tagName}>. ${colorTags.length} found.`);
+            if(colorTags.length > 1){
+              console.error(`The <${tags[0].tagName}> tag can only contain 1 tag of type <${colorTags[0].tagName}>. ${colorTags.length} found.`);
             }
           });
         }
