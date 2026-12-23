@@ -172,8 +172,38 @@ StarrySky.AssetManager = function(skyDirector){
     //Just use our THREE Texture Loader for now
     const textureLoader = new THREE.TextureLoader();
 
-    //The amount of star texture data
-    const numberOfStarTextures = 4;
+    //Every load goes through here. A request that fails used to leave its promise pending
+    //forever with nothing in the console, so a single dropped star map meant a silent sky
+    //with no stars. Now a failure is retried a couple of times with a short back-off, and
+    //only then rejected, loudly. A cube map can report one error per face, so each attempt
+    //only acts on the first one it hears.
+    const MAX_LOAD_ATTEMPTS = 3;
+    const loadWithRetry = function(loader, path, onLoad, onError){
+      let attempt = 1;
+      const tryLoad = function(){
+        let attemptHasFailed = false;
+        loader.load(path, onLoad, undefined, function(err){
+          if(attemptHasFailed){
+            return;
+          }
+          attemptHasFailed = true;
+          if(attempt < MAX_LOAD_ATTEMPTS){
+            attempt += 1;
+            console.warn(`Could not load ${path}, retrying (attempt ${attempt} of ${MAX_LOAD_ATTEMPTS}).`);
+            setTimeout(tryLoad, 250 * attempt);
+          }
+          else{
+            console.error(`Could not load ${path} after ${MAX_LOAD_ATTEMPTS} attempts.`, err);
+            onError(err);
+          }
+        });
+      };
+      tryLoad();
+    };
+
+    //The amount of star texture data: the color map, the hash cube map and the three
+    //star data tiers. Each of those five bumps numberOfTexturesLoaded exactly once.
+    const numberOfStarTextures = 5;
 
     //Load all of our moon textures
     const moonTextures = ['moonDiffuseMap', 'moonNormalMap', 'moonRoughnessMap', 'moonApertureSizeMap', 'moonApertureOrientationMap'];
@@ -213,7 +243,7 @@ StarrySky.AssetManager = function(skyDirector){
       }
 
       let texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths[moonTextures[i]], function(texture){resolve(texture);});
+        loadWithRetry(textureLoader, StarrySky.assetPaths[moonTextures[i]], resolve, reject);
       });
       texturePromise.then(function(texture){
         //Fill in the details of our staging texture
@@ -248,7 +278,7 @@ StarrySky.AssetManager = function(skyDirector){
     //Load the halo atlas and unpack it into a texture array.
     if(halosEnabled){
       const haloTexturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths.haloAtlas, function(texture){resolve(texture);}, undefined, reject);
+        loadWithRetry(textureLoader, StarrySky.assetPaths.haloAtlas, resolve, reject);
       });
       haloTexturePromise.then(function(texture){
         texture.format = THREE.RGBAFormat;
@@ -288,7 +318,7 @@ StarrySky.AssetManager = function(skyDirector){
       for(let i = 0; i < milkyWayMaps.length; ++i){
         const milkyWayMap = milkyWayMaps[i];
         const milkyWayTexturePromise = new Promise(function(resolve, reject){
-          textureLoader.load(StarrySky.assetPaths[milkyWayMap.assetKey], function(texture){resolve(texture);});
+          loadWithRetry(textureLoader, StarrySky.assetPaths[milkyWayMap.assetKey], resolve, reject);
         });
         milkyWayTexturePromise.then(function(texture){
           texture.wrapS = THREE.RepeatWrapping;
@@ -320,7 +350,7 @@ StarrySky.AssetManager = function(skyDirector){
 
     //Load our star color LUT
     let texturePromise = new Promise(function(resolve, reject){
-      textureLoader.load(StarrySky.assetPaths.starColorMap, function(texture){resolve(texture);});
+      loadWithRetry(textureLoader, StarrySky.assetPaths.starColorMap, resolve, reject);
     });
     texturePromise.then(function(texture){
       //Fill in the details of our texture
@@ -356,7 +386,7 @@ StarrySky.AssetManager = function(skyDirector){
     const loader = new THREE.CubeTextureLoader();
 
     let texturePromise2 = new Promise(function(resolve, reject){
-      loader.load(StarrySky.assetPaths.starHashCubemap, function(cubemap){resolve(cubemap);});
+      loadWithRetry(loader, StarrySky.assetPaths.starHashCubemap, resolve, reject);
     });
     texturePromise2.then(function(cubemap){
       //Make sure that our cubemap is using the appropriate settings
@@ -378,6 +408,8 @@ StarrySky.AssetManager = function(skyDirector){
         const moonCubemapRef = self.skyDirector.renderers.moonRenderer.moonMaterial.uniforms.starHashCubemap;
         moonCubemapRef.value = cubemap;
       }
+    }, function(err){
+      console.error(err);
     });
 
     //Load all of our dim star data maps
@@ -394,7 +426,7 @@ StarrySky.AssetManager = function(skyDirector){
       }
 
       const texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths.dimStarDataMaps[i], function(texture){resolve(texture);});
+        loadWithRetry(textureLoader, StarrySky.assetPaths.dimStarDataMaps[i], resolve, reject);
       });
       texturePromise.then(function(texture){
         //Fill in the details of our texture
@@ -449,7 +481,7 @@ StarrySky.AssetManager = function(skyDirector){
       }
 
       let texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths.medStarDataMaps[i], function(texture){resolve(texture);});
+        loadWithRetry(textureLoader, StarrySky.assetPaths.medStarDataMaps[i], resolve, reject);
       });
       texturePromise.then(function(texture){
         //Fill in the details of our texture
@@ -502,7 +534,7 @@ StarrySky.AssetManager = function(skyDirector){
       }
 
       let texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths.brightStarDataMaps[i], function(texture){resolve(texture);});
+        loadWithRetry(textureLoader, StarrySky.assetPaths.brightStarDataMaps[i], resolve, reject);
       });
       texturePromise.then(function(texture){
         //Fill in the details of our texture
@@ -553,7 +585,7 @@ StarrySky.AssetManager = function(skyDirector){
       }
 
       let texturePromise = new Promise(function(resolve, reject){
-        textureLoader.load(StarrySky.assetPaths['blueNoiseMaps'][i], function(texture){resolve(texture);});
+        loadWithRetry(textureLoader, StarrySky.assetPaths['blueNoiseMaps'][i], resolve, reject);
       });
       texturePromise.then(function(texture){
         //Fill in the details of our texture
@@ -577,7 +609,7 @@ StarrySky.AssetManager = function(skyDirector){
 
 
     let solarEclipseTexturePromise = new Promise(function(resolve, reject){
-      textureLoader.load(StarrySky.assetPaths.solarEclipseMap, function(texture){resolve(texture);});
+      loadWithRetry(textureLoader, StarrySky.assetPaths.solarEclipseMap, resolve, reject);
     });
     solarEclipseTexturePromise.then(function(texture){
       //Fill in the details of our texture
@@ -611,7 +643,7 @@ StarrySky.AssetManager = function(skyDirector){
     //linear via colorSpace = SRGBColorSpace. ClampToEdge so we don't wrap
     //past the LuT's coordinate domain.
     let eclipseShadowLUTPromise = new Promise(function(resolve, reject){
-      textureLoader.load(StarrySky.assetPaths.eclipseShadowLUT, function(texture){resolve(texture);});
+      loadWithRetry(textureLoader, StarrySky.assetPaths.eclipseShadowLUT, resolve, reject);
     });
     eclipseShadowLUTPromise.then(function(texture){
       texture.wrapS = THREE.ClampToEdgeWrapping;

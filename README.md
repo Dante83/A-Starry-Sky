@@ -4,6 +4,8 @@ A-Starry-Sky is a sky dome for [A-Frame Web Framework](https://aframe.io/). It a
 
 > **Warning: requires a powerful GPU — do not open on a mobile phone.**
 
+**GPU requirement:** your browser must report at least 32 texture units (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 only guarantees 16, and on a 16-unit device parts of the scene will not draw. You can check yours at [webglreport.com](https://webglreport.com/?v=2) under "Max Texture Image Units".
+
 **[Live Demo](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=today)** — The sky at the current date and time in San Francisco.
 
 | Example | Description |
