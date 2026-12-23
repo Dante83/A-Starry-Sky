@@ -1,3 +1,7 @@
+<p align="center">
+  🇪🇸 🇫🇷&nbsp; <a href="docs/README.md"><b>Read this in your language</b></a> &nbsp;🇯🇵 🇨🇳
+</p>
+
 # A-Starry-Sky
 
 A-Starry-Sky is a sky dome for [A-Frame Web Framework](https://aframe.io/). It aims to provide a simple, drop-in component that you can use to create beautiful day-night cycles in your creations.
@@ -6,21 +10,32 @@ A-Starry-Sky is a sky dome for [A-Frame Web Framework](https://aframe.io/). It a
 
 **GPU requirement:** your browser must report at least 32 texture units (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 only guarantees 16, and on a 16-unit device parts of the scene will not draw. You can check yours at [webglreport.com](https://webglreport.com/?v=2) under "Max Texture Image Units".
 
-**[Live Demo](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=today)** — The sky at the current date and time in San Francisco.
+**[Live Demo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Real-time sky for today's date over the desert.
 
 | Example | Description |
 |:---|:---|
-| [Desert](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=desert) | Desert scene at a set daytime moment |
-| [Solar Eclipse](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=eclipse) | Total solar eclipse with corona |
-| [Lunar Eclipse](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=lunar-eclipse) | Earth's shadow on the moon |
-| [Christmas Star (1226 AD)](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=christmas-star) | Great conjunction of Jupiter & Saturn |
-| [Mars](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=mars) | Custom Martian atmosphere |
-| [Custom Atmosphere](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=mie-rayleigh) | Different Mie/Rayleigh scattering values |
-| [High Altitude](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=high-altitude) | Sky from 20km up |
-| [Aurora Borealis](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=aurora) | ⚠️ GPU intensive |
-| [Light Clouds](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=clouds-light) | ⚠️ GPU intensive |
-| [Medium Clouds](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=clouds-medium) | ⚠️ GPU intensive |
-| [Heavy Clouds](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=clouds-heavy) | ⚠️ GPU intensive |
+| [Solar Eclipse](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=eclipse) | Total solar eclipse with corona |
+| [Lunar Eclipse](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=lunar-eclipse) | Earth's shadow on the moon |
+| [Christmas Star (1226 AD)](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=christmas-star) | Great conjunction of Jupiter & Saturn |
+| [Mars](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=mars) | Custom Martian atmosphere |
+| [Custom Atmosphere](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=mie-rayleigh) | Different Mie/Rayleigh scattering values |
+| [High Altitude](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=high-altitude) | Sky from 20km up |
+| [Aurora Borealis](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=aurora) | ⚠️ GPU intensive |
+| [Light Clouds](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=clouds-light) | ⚠️ GPU intensive |
+| [Medium Clouds](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=clouds-medium) | ⚠️ GPU intensive |
+| [Heavy Clouds](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=clouds-heavy) | ⚠️ GPU intensive |
+| [Layered Clouds](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=layered-clouds) | Cumulus under a mid-level altocumulus deck · ⚠️ GPU intensive |
+| [Mackerel Sky](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=mackerel-sky) | A rippled altocumulus sheet in late afternoon light · ⚠️ GPU intensive |
+| [Overcast](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=overcast) | Low stratus under a thick altostratus layer · ⚠️ GPU intensive |
+| [Building Storm](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=storm) | Towering clouds building toward a storm · ⚠️ GPU intensive |
+| [Sunset Clouds](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=sunset-clouds) | The setting sun lighting two cloud layers from below · ⚠️ GPU intensive |
+| [Sundogs](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=sundogs) | Sundogs and the parhelic circle around a low morning sun |
+| [22° Halo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=halo-22) | The classic 22° ring around the sun |
+| [Tangent Arcs](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=halo-arcs) | The upper tangent arc and circumscribed halo |
+| [Full Halo Display](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=halo-mixed) | Ring, sundogs and arcs all at once |
+| [Moon Halo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=moon-halo) | A 22° ring around the moon |
+| [Milky Way](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=milky-way) | A new moon night with the Milky Way overhead |
+| [Great Aurora Storm](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=aurora-storm) | A Kp 9 geomagnetic storm over Fairbanks, Alaska · ⚠️ GPU intensive |
 
 > **Better together:** A-Starry-Sky 1.3.0 is released alongside **a-water** and **a-faraway-land**, and a few features are built for them. Their shadows, reflections and sky light read from the sky when all three are on the page. Everything in the sky works on its own, but the **cloud shadows on the ground and sea, cloud reflections, cloud-tinted sky light and the sky's world lighting** (see [Lighting The World Beneath](#lighting-the-world-beneath-the-sky)) mainly pay off when your terrain and water come from those two. Plain three.js lit materials and A-Frame primitives pick up the cloud shadows too, but only a-water and a-faraway-land read the cloud reflections and the rest.
 
@@ -98,7 +113,7 @@ Note that longitudes west of the [prime meridian](https://en.wikipedia.org/wiki/
 `<sky-time>` | Parent tag. Contains all child tags related to the date or time elements. | N/A
 `<sky-date>` | The local date-time string in the format **YEAR-MONTH-DAY HOUR:MINUTE:SECOND**/*2021-03-21 13:45:51*. Hour values are also based on a 0-23 hour system. 0 is 12 AM and 23 is 11PM. | Current Date
 `<sky-speed>` | The time multiplier used to speed up the astronomical calculations, or slow them down. | 1.0
-`<sky-utc-offset>` | The UTC-Offset for this location. Negative values are west of the [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian), contrary to longitude values. **Note that UTC Time does not follow DST** | 7
+`<sky-utc-offset>` | The UTC-Offset for this location. Negative values are west of the [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian), contrary to longitude values. **Note that UTC Time does not follow DST** | -7
 
 Set `<sky-date>` to the **local time** for your chosen location, then set `<sky-utc-offset>` to match that timezone. For example, New York City is UTC-4 (summer) or UTC-5 (winter) — DST is not applied automatically.
 
@@ -121,7 +136,7 @@ Set `<sky-date>` to the **local time** for your chosen location, then set `<sky-
 
 Notice that you will once again add in parent `<sky-time>` tag that contains all the relevant child tags for our time settings.
 
-That said, you don't just have to stick with the local machines time. Why don't we do something a bit more interesting, like time travel! I heard there will be an exciting [solar eclipse](https://eclipse.gsfc.nasa.gov/SEgoogle/SEgoogle2001/SE2024Apr08Tgoogle.html) on [April 8th of 2024 at 1:27PM (13:27 24 hour time) in Del Rio Texas](https://nationaleclipse.com/cities_total.html). Let's go check it out!
+That said, you don't just have to stick with the local machine's time. Why don't we do something a bit more interesting, like time travel! I heard there will be an exciting [solar eclipse](https://eclipse.gsfc.nasa.gov/SEgoogle/SEgoogle2001/SE2024Apr08Tgoogle.html) on [April 8th of 2024 at 1:27PM (13:27 24 hour time) in Del Rio Texas](https://nationaleclipse.com/cities_total.html). Let's go check it out!
 
 ```html
 <a-scene>
@@ -150,7 +165,7 @@ Did you miss the [Christmas Star](https://www.nasa.gov/feature/the-great-conjunc
 </a-scene>
 ```
 
-This time travel is fun, but you might also be interested in change the *speed* of time. Day-Night cycles often go faster in game world than in reality, or you might wish to permanently stop time to capture a specific moment for your lighting purposes. To do this, add in the `<sky-speed>` tag.
+This time travel is fun, but you might also be interested in changing the *speed* of time. Day-Night cycles often go faster in game world than in reality, or you might wish to permanently stop time to capture a specific moment for your lighting purposes. To do this, add in the `<sky-speed>` tag.
 
 ```html
 <a-scene>
@@ -174,7 +189,7 @@ Of course, if you're doing this in a persistent world, make sure to take the acc
 `<sky-mie-directional-g>` | Describes how much light is forward scattered by mie scattering, which is the whitish halo seen around the sun caused by larger particles in the atmosphere. The higher the mie-directional G, the dustier the atmosphere appears. | 0.8
 `<sky-sun-intensity>` | The intensity of the sun in the atmospheric shader. | 1367.0
 `<sky-moon-intensity>` | The intensity of the moon in the atmospheric shader. | 29.0
-`<sky-mie-beta>` | Color dependence of light scattering for mie scattering, which is primarily responsible for the 'glow' close the sun. Scattering is pretty uniform across all frequencies. | rgb(4.44E-3, 4.44E-3, 4.44E-3)
+`<sky-mie-beta>` | Color dependence of light scattering for mie scattering, which is primarily responsible for the 'glow' close to the sun. Scattering is pretty uniform across all frequencies. | rgb(4.44E-3, 4.44E-3, 4.44E-3)
 `<sky-rayleigh-beta>` | Color dependence of light scattering for rayleigh scattering, which is primarily responsible for the blue scattering in the sky. Notice that the blue channel has the most scattering by default. | rgb(5.8e-3, 1.35e-2, 3.31e-2)
 `<sky-ozone-beta>` | Color dependence of light scattering for the ozone layer, which is critical for the deep blues around sunset. | rgb(413.470734338, 413.470734338, 2.1112886E-13)
 `<sky-atmosphere-height>` | The cutoff height after which the atmosphere 'ends'. | 80.0 km
@@ -184,8 +199,8 @@ Of course, if you're doing this in a persistent world, make sure to take the acc
 `<sky-ozone-percent-of-rayleigh>` | The percent of ozone currently in the sky, which is used to set the ozone return at sunset. | 6E-7
 `<sky-moon-angular-diameter>` | The angular diameter of the moon as it appears in the sky.  | 3.15 degrees
 `<sky-sun-angular-diameter>` | The angular diameter of the sun as it appears in the sky. | 3.38 degrees
-`<sky-number-of-atmospheric-lut-ray-steps>` | The number of steps to the edge of the sky the ray tracer takes when gathering light for atmospheric LUTs. | 30 steps
-`<sky-number-of-atmospheric-lut-gathering-steps>` | The number of angular steps taken at each point along the ray for kth order scattering. | 30 steps
+`<sky-number-of-atmospheric-lut-ray-steps>` | The number of steps to the edge of the sky the ray tracer takes when gathering light for atmospheric LUTs. | 60 steps
+`<sky-number-of-atmospheric-lut-gathering-steps>` | The number of angular steps taken at each point along the ray for kth order scattering. | 32 steps
 `<sky-number-of-scattering-orders>` | The number of higher-order (kth) scattering passes to bake into the inscattering LUT. Higher values increase quality at the cost of LUT bake time. | 4
 `<sky-parameters-color-red>` | the red component used in the `<sky-rayleigh-beta>`, `<sky-mie-beta>` and `<sky-ozone-beta>` tags. | N/A
 `<sky-parameters-color-green>` | the green component used in the `<sky-rayleigh-beta>`, `<sky-mie-beta>` and `<sky-ozone-beta>` tags. | N/A
@@ -208,7 +223,7 @@ One of the most likely elements you might want to change is the size of the sun 
 
 You might also wish to change your starting height above the planet. This can easily be set with the `<sky-camera-height>` tag, although the sky will also dynamically adapt to your height as you move the camera higher or lower. This sets the initial height of the scene, in kilometers, with the maximum height being *80km*, and the minimum being *0km*.
 
-[High Altitude Example](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=high-altitude)
+[High Altitude Example](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=high-altitude)
 ```html
 <a-scene>
   <a-starry-sky web-worker-src="{PATH_TO_JS_FOLDER}/wasm/starry-sky-web-worker.js">
@@ -241,9 +256,9 @@ You might also wish to change the composition of your atmosphere. This element g
 </a-scene>
 ```
 
-That's not too exciting though, let's say we wanted something a bit more crazy. Let's follow the work of [Physically Based Rendering of the Martian Atmosphere](https://elib.dlr.de/86477/1/Collienne_GI_VRAR_2013.pdf) and go to Mars! Here they swap the usage of Rayleigh and Mie, so we should probably swap out their characteristic heights as well. Most of the scattering on Mars comes from Mie scattering of large particles, with a very thin atmosphere. Consequently, we can pretty much disable mie (rayleigh) and swap their characteristic heights as well. We should also change the planets radius as well and might wish to swap out the atmospheric height for better values in the ray tracer.
+That's not too exciting though, let's say we wanted something a bit more crazy. Let's follow the work of [Physically Based Rendering of the Martian Atmosphere](https://elib.dlr.de/86477/1/Collienne_GI_VRAR_2013.pdf) and go to Mars! Here they swap the usage of Rayleigh and Mie, so we should probably swap out their characteristic heights as well. Most of the scattering on Mars comes from Mie scattering of large particles, with a very thin atmosphere. Consequently, we can pretty much disable mie (rayleigh) and swap their characteristic heights as well. We should also change the planet's radius as well and might wish to swap out the atmospheric height for better values in the ray tracer.
 
-[Mars Example](https://code-panda.neocities.org/examples/a-starry-sky/v1.3.0/desert?scene=mars)
+[Mars Example](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=mars)
 ```html
 <a-scene>
   <a-starry-sky web-worker-src="{PATH_TO_JS_FOLDER}/wasm/starry-sky-web-worker.js">
@@ -288,9 +303,9 @@ You can also tune the LUT ray step counts, though the defaults are already near-
 <a-scene>
   <a-starry-sky web-worker-src="{PATH_TO_JS_FOLDER}/wasm/starry-sky-web-worker.js">
     <sky-atmospheric-parameters>
-      <!-- Lower for performance, higher for accuracy (default 30 is optimal for most cases) -->
-      <sky-number-of-atmospheric-lut-ray-steps>30</sky-number-of-atmospheric-lut-ray-steps>
-      <sky-number-of-atmospheric-lut-gathering-steps>30</sky-number-of-atmospheric-lut-gathering-steps>
+      <!-- Lower for performance, higher for accuracy (the defaults, 60 and 32, suit most cases) -->
+      <sky-number-of-atmospheric-lut-ray-steps>60</sky-number-of-atmospheric-lut-ray-steps>
+      <sky-number-of-atmospheric-lut-gathering-steps>32</sky-number-of-atmospheric-lut-gathering-steps>
       <sky-number-of-scattering-orders>4</sky-number-of-scattering-orders>
     </sky-atmospheric-parameters>
   </a-starry-sky>
@@ -304,7 +319,7 @@ You can also tune the LUT ray step counts, though the defaults are already near-
 `<sky-lighting>` | Parent tag. Contains all child tags related to the lighting of the scene. | N/A
 `<sky-sun-intensity>` | Intensity multiplier for sunlight, can be used to brighten or dim the intensity of solar directional lighting. | 1.0
 `<sky-moon-intensity>` | Intensity multiplier for moonlight, can be used to brighten or dim the intensity of lunar directional lighting. | 1.0
-`<sky-ambient-intensity>` | Intensity multiplier for ambient lighting, can be used to brighten or dim the intensity of the ambient lighting system. | 2.0
+`<sky-ambient-intensity>` | Intensity multiplier for ambient lighting, can be used to brighten or dim the intensity of the ambient lighting system. | 1.0
 `<sky-minimum-ambient-lighting>` | The minimum amount of ambient light in the system. | 0.01
 `<sky-maximum-ambient-lighting>` | The maximum amount of ambient light in the system. | INF
 `<sky-atmospheric-perspective-type>` | Can be set to *normal*, *advanced*, or *none*. Required for scene fog. *normal* uses the original exponential fog model; *advanced* uses a Preetham-based model for improved horizon color variation at the cost of greater GPU pressure. | normal
@@ -320,9 +335,9 @@ You can also tune the LUT ray step counts, though the defaults are already near-
 `<sky-moon-bloom>` | Parent tag, contains all properties of the moon bloom render pass. | N/A
 `<sky-bloom-enabled>` | Enables (true) or disables (false) bloom on this astronomical object. | true
 `<sky-bloom-exposure>` | Changes the exposure parameter on the bloom filter - the amount to multiply light by returned to the camera. | 1.0
-`<sky-bloom-threshold>` | Changes the threshold parameter on the bloom filter - the minimum amount of intensity to enable bloom. | {sun: 4.0, moon: 0.55}
-`<sky-bloom-strength>` | Changes the strength parameter on the bloom filter - how much to 'bloom' for selected pixels. | {sun: 1.0, moon: 0.9}
-`<sky-bloom-radius>` | Changes the radius parameter on the bloom filter - the distance for the bloom filter to spread over. | {sun: 1.0, moon: 1.4}
+`<sky-bloom-threshold>` | Changes the threshold parameter on the bloom filter - the minimum amount of intensity to enable bloom. | {sun: 4.0, moon: 1.5}
+`<sky-bloom-strength>` | Changes the strength parameter on the bloom filter - how much to 'bloom' for selected pixels. | {sun: 0.05, moon: 0.9}
+`<sky-bloom-radius>` | Changes the radius parameter on the bloom filter - the distance for the bloom filter to spread over. | {sun: 0.0, moon: 1.4}
 
 The sky lighting tags are useful for controlling attributes of the direct and indirect lighting in the scene. In version 1.0.0, the sky has reduced the number of direction lights from 2 (sun and moon) to 1 (just one for the most dominant light source). The directional light is always focused on the users camera and creates shadows around this camera. While the directional light can support various shadow types, this library actually isn't the place to control this. Instead, the shadow type is set in the `<a-scene>` tag, as described [here](https://aframe.io/docs/1.2.0/components/light.html#adding-real-time-shadows). That is, you can set the values to any of the following.
 
@@ -473,7 +488,7 @@ But we can also disable the bloom entirely, which reduces the load on the GPU by
 ```
 
 The final element of the sky lighting you will likely want to change is the atmospheric perspective density. *a-starry-sky* comes with two different fog models according to your needs.
-For lower-end systems, it supports the basic exponential atmospheric perspective, which gathers light over the entire sky on a web worker, and then applies it just like normal exponential fog. To control the density parameter of the exponential lighting, use the `<sky-atmospheric-perspective-density>` tag. Initial values are set high to provide noticeable atmospheric perspective, even in small scenes, so you might wish to reduce the value from it's default of *0.007*. Also make sure to set the current perspective type to *normal* in the `<sky-atmospheric-perspective-type>` tag.
+For lower-end systems, it supports the basic exponential atmospheric perspective, which gathers light over the entire sky on a web worker, and then applies it just like normal exponential fog. To control the density parameter of the exponential lighting, use the `<sky-atmospheric-perspective-density>` tag. Initial values are set high to provide noticeable atmospheric perspective, even in small scenes, so you might wish to reduce the value from its default of *0.007*. Also make sure to set the current perspective type to *normal* in the `<sky-atmospheric-perspective-type>` tag.
 
 ```html
 <a-scene>
@@ -488,7 +503,7 @@ For lower-end systems, it supports the basic exponential atmospheric perspective
 </a-scene>
 ```
 
-For higher end systems, however, you can simulate a Preetham based atmospheric shader that gives more variety to horizon colors instead of the constant colors used in the *normal* setting. The solution provided isn't an exact match for the Elek based sky lighting used for the sky due to limitations in *Three.js*'s fog shader, but it provides a solid improvement over the original atmospheric perspective. To enable the advanced lighting model, just enter in the value *advanced* into the `<sky-atmospheric-perspective-type>` tag. Similar to `<sky-atmospheric-perspective-density>` you can multiply distance for the *advanced* lighting model by using the `<sky-atmospheric-perspective-distance-multiplier>` which multiplies all distances in the Preetham based model by the amount you provide. Initial values are set high to provide noticeable atmospheric perspective, even in small scenes, so you might wish to reduce the value from it's default of *5.0*.
+For higher end systems, however, you can simulate a Preetham based atmospheric shader that gives more variety to horizon colors instead of the constant colors used in the *normal* setting. The solution provided isn't an exact match for the Elek based sky lighting used for the sky due to limitations in *Three.js*'s fog shader, but it provides a solid improvement over the original atmospheric perspective. To enable the advanced lighting model, just enter in the value *advanced* into the `<sky-atmospheric-perspective-type>` tag. Similar to `<sky-atmospheric-perspective-density>` you can multiply distance for the *advanced* lighting model by using the `<sky-atmospheric-perspective-distance-multiplier>` which multiplies all distances in the Preetham based model by the amount you provide. Initial values are set high to provide noticeable atmospheric perspective, even in small scenes, so you might wish to reduce the value from its default of *2.0*.
 
 ```html
 <a-scene>
@@ -620,7 +635,7 @@ To move the atlas, use `<sky-halo-atlas>` in an asset directory, or the *halo-pa
 
 **Tag** | **Description** | **Default Value**
 :--- | :--- | :---
-`<sky-clouds>` | Parent tag. Contains all child tags related to clouds. Required for enabling Clouds. Contains all child tags related to clouds in the sky. | N/A
+`<sky-clouds>` | Parent tag. Required for enabling clouds. Contains all child tags related to clouds in the sky. | N/A
 `<sky-cloud-coverage>` | The fraction of the sky covered by cloud, looking straight up. | 70 (percent)
 `<sky-cloud-type>` | The kind of cloud, from 0 to 1: 0 stratus, 0.25 stratocumulus, 0.5 cumulus, 0.75 cumulus congestus, 1 cumulonimbus. Values in between blend the neighbouring types, and the type drifts a little across the sky. | 0.5
 `<sky-cloud-start-height>` | The condensation level, in meters: where cumulus bases sit. Other cloud types set their own bases and heights relative to it (stratus forms lower, cumulonimbus builds to about 11km). | 1000 (meters)
@@ -739,7 +754,7 @@ Turning the band off entirely:
 
 ```html
 <a-scene>
-  <a-starry-sky>
+  <a-starry-sky web-worker-src="{PATH_TO_JS_FOLDER}/wasm/starry-sky-web-worker.js">
     <sky-milky-way>
       <sky-milky-way-enabled>false</sky-milky-way-enabled>
     </sky-milky-way>
@@ -751,7 +766,7 @@ Or, for a darker, more washed-out band on a light-polluted-looking sky:
 
 ```html
 <a-scene>
-  <a-starry-sky>
+  <a-starry-sky web-worker-src="{PATH_TO_JS_FOLDER}/wasm/starry-sky-web-worker.js">
     <sky-milky-way>
       <sky-milky-way-intensity>0.4</sky-milky-way-intensity>
     </sky-milky-way>
@@ -775,8 +790,8 @@ Or, for a darker, more washed-out band on a light-polluted-looking sky:
 `<sky-eclipse-shadow-lut>` | Defines the location of the Eclipse-Shadow lookup texture used during a lunar eclipse. This is a precomputed table of how Earth's atmosphere colors and dims sunlight reaching the moon for every position in Earth's umbra and penumbra. The shipped texture is derived from the CC0-licensed `earthShadow.tif` published with CosmoScout VR ([Schneegans et al. 2025, *Physically Based Real-Time Rendering of Eclipses*, CGF 44(2)](https://doi.org/10.1111/cgf.70017)). The default lookup lives in `assets/lunar_eclipse/eclipse-shadow-lut.webp`; the baker that regenerates it lives in `src/python/eclipse-lut-baker/`.
 `<sky-star-cubemap-maps>` | Defines the location of all sky cubemap LUT keys that are used to find the stars in the sky.
 `<sky-dim-star-maps>` | Defines the location of all dim star LUTs used to show all the dim stars in the sky.
-`<sky-med-star-maps>` | Defines the location of all medium star LUTs used to show all the dim stars in the sky.
-`<sky-bright-star-maps>` | Defines the location of all bright star LUTs used to show all the dim stars in the sky.
+`<sky-med-star-maps>` | Defines the location of all medium star LUTs used to show all the medium stars in the sky.
+`<sky-bright-star-maps>` | Defines the location of all bright star LUTs used to show all the bright stars in the sky.
 `<sky-star-color-map>` | Defines the location of the star color LUT, which is used to provide the correct colors to stars based on their temperature.
 `<sky-milky-way-emission-map>` | Defines the location of the Milky Way emission map -- an equirectangular galactic-coordinate texture of unresolved galactic starlight, generated by integrating the stellar density of galpy's `MWPotential2014` along every line of sight. Defaults to `assets/milky_way/milky-way-emission-map.webp`.
 `<sky-milky-way-absorption-map>` | Defines the location of the Milky Way absorption map -- interstellar dust extinction from the [Schlegel, Finkbeiner & Davis (1998)](https://doi.org/10.1086/305772) reddening survey, which is what carves the Great Rift out of the band. Defaults to `assets/milky_way/milky-way-absorption-map.webp`. Both Milky Way maps are regeneratable from `src/python/milky-way-mapper/`.
@@ -905,12 +920,12 @@ Hi — Claude here. I helped on the v1.3.0 pass: a lot of GLSL spelunking, track
 
 ### A note from Dante83 😛
 
-Hello! This is Dante83. Apologies about the long wait since version v1.1.0, there's has luckily been a flurry of activity in the new version 1.2.0 while the two of us are starting up work on v2.0.0 (wish us both luck!). That said, on this Claude and I have been working tirelessly on my every free of late, pouring over every pixel to make this an exceptional improvement. While there aren't any truly *new* features as in things, we managed to make a massive number of improvements to the skies quality and overall performance. The ecclipse and cloud shaders feel entirely new, the earths shadow feels more real, the colors are richer and more vibrant. I am absolutely thrilled to let you try it out and I hope every moment with this library inspires new adventures! See you among the stars, little coder! Now go off and enjoy the magic! ✨
+Hello! This is Dante83. Apologies about the long wait since version v1.1.0, there has luckily been a flurry of activity in the new version 1.3.0 while the two of us are starting up work on v2.0.0 (wish us both luck!). That said, on this Claude and I have been working tirelessly in my every free moment of late, pouring over every pixel to make this an exceptional improvement. While there aren't any truly *new* features as in things, we managed to make a massive number of improvements to the sky's quality and overall performance. The eclipse and cloud shaders feel entirely new, the earth's shadow feels more real, the colors are richer and more vibrant. I am absolutely thrilled to let you try it out and I hope every moment with this library inspires new adventures! See you among the stars, little coder! Now go off and enjoy the magic! ✨
 
 ## References & Special Thanks
 * **Jean Meeus / [Astronomical Algorithms](http://www.willbell.com/math/mc1.htm)** - *Abso-frigging-lutely essential for positioning astronomical bodies*
 * [Oskar Elek's Sky Model](http://old.cescg.org/CESCG-2009/papers/PragueCUNI-Elek-Oskar09.pdf) *Rendering Parametrizable Planetary Atmospheres with Multiple Scattering in Real-Time* which was so helpful in creating this new amazing LUT based sky.
-* [Efficient and Dynamic Atmospheric Scattering ](https://publications.lib.chalmers.se/records/fulltext/203057/203057.pdf), which was super helpful in figuring out the details implementing the LUT code and to help determine if I was on the write path with how those LUTs looked.
+* [Efficient and Dynamic Atmospheric Scattering ](https://publications.lib.chalmers.se/records/fulltext/203057/203057.pdf), which was super helpful in figuring out the details implementing the LUT code and to help determine if I was on the right path with how those LUTs looked.
 * The [Colour-Science Library](https://www.colour-science.org/) library for better star color LUTs.
 * The great blue noise textures by [Moments in Graphics  by Christoph Peters](http://momentsingraphics.de/BlueNoise.html).
 * The solar corona texture by [Carla Thomas](https://www.nasa.gov/centers/armstrong/multimedia/imagegallery/2017_total_solar_eclipse/AFRC2017-0233-006.html).
