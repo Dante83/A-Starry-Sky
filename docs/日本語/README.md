@@ -39,9 +39,9 @@ A-Starry-Sky は [A-Frame Web Framework](https://aframe.io/) 用のスカイド�
 
 ## 前提条件
 
-これは [A-Frame Web Framework](https://aframe.io/) バージョン 1.7.0 以降向けに作られています。また、Web XR に対応したブラウザも必要です。
+これは [A-Frame Web Framework](https://aframe.io/) バージョン 1.8.0 以降向けに作られています。また、Web XR に対応したブラウザも必要です。
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## インストール
 
@@ -50,7 +50,7 @@ A-Starry-Sky は [A-Frame Web Framework](https://aframe.io/) 用のスカイド�
 ソースからのビルド: バージョンは `src/python/version.txt` (中身は `1.3.0` のみ) にあります。これを編集して `python3 src/python/make-combined.py` を実行してください。バージョン付きの `.js`/`.min.js` を書き出し、安定版の `.master.js`/`.master.min.js` のコピーを上書きし、`dist/` から前バージョンのファイルを削除します。
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```

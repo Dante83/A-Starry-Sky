@@ -39,9 +39,9 @@ A-Starry-Sky là một vòm trời cho [A-Frame Web Framework](https://aframe.io
 
 ## Yêu cầu tiên quyết
 
-Thư viện này được xây dựng cho [A-Frame Web Framework](https://aframe.io/) phiên bản 1.7.0 trở lên. Nó cũng yêu cầu một trình duyệt web tương thích Web XR.
+Thư viện này được xây dựng cho [A-Frame Web Framework](https://aframe.io/) phiên bản 1.8.0 trở lên. Nó cũng yêu cầu một trình duyệt web tương thích Web XR.
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## Cài đặt
 
@@ -50,7 +50,7 @@ Sao chép *a-starry-sky.v1.3.0.min.js* và các thư mục *assets* và *wasm* v
 Xây dựng từ mã nguồn: phiên bản nằm trong `src/python/version.txt` (chỉ có `1.3.0`). Chỉnh sửa nó và chạy `python3 src/python/make-combined.py`. Lệnh này sẽ ghi các file `.js`/`.min.js` có kèm phiên bản, ghi đè các bản sao ổn định `.master.js`/`.master.min.js`, và xóa các file của phiên bản trước khỏi `dist/`.
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```

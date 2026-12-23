@@ -39,9 +39,9 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 
 ## 前提条件
 
-本库面向 [A-Frame Web Framework](https://aframe.io/) 1.7.0 及以上版本构建。它还需要一个兼容 Web XR 的网页浏览器。
+本库面向 [A-Frame Web Framework](https://aframe.io/) 1.8.0 及以上版本构建。它还需要一个兼容 Web XR 的网页浏览器。
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## 安装
 
@@ -50,7 +50,7 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 从源码构建：版本号位于 `src/python/version.txt`（内容仅为 `1.3.0`）。编辑该文件后运行 `python3 src/python/make-combined.py`。这会生成带版本号的 `.js`/`.min.js` 文件，覆盖稳定版的 `.master.js`/`.master.min.js` 副本，并删除 `dist/` 中上一版本的文件。
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```

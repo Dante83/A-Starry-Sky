@@ -39,9 +39,9 @@ A-Starry-Sky, [A-Frame Web Framework](https://aframe.io/) के लिए ए�
 
 ## आवश्यकताएं
 
-यह [A-Frame Web Framework](https://aframe.io/) संस्करण 1.7.0+ के लिए बनाया गया है। इसके लिए Web XR-संगत वेब ब्राउज़र भी आवश्यक है।
+यह [A-Frame Web Framework](https://aframe.io/) संस्करण 1.8.0+ के लिए बनाया गया है। इसके लिए Web XR-संगत वेब ब्राउज़र भी आवश्यक है।
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## इंस्टॉल करना
 
@@ -50,7 +50,7 @@ A-Starry-Sky, [A-Frame Web Framework](https://aframe.io/) के लिए ए�
 स्रोत से बनाना: संस्करण `src/python/version.txt` में रहता है (बस `1.3.0`)। उसे संपादित करें और `python3 src/python/make-combined.py` चलाएं। यह संस्करण वाली `.js`/`.min.js` फ़ाइलें लिखता है, स्थिर `.master.js`/`.master.min.js` प्रतियों को अधिलेखित करता है, और `dist/` से पिछले संस्करण की फ़ाइलें हटा देता है।
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```

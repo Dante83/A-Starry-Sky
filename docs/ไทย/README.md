@@ -39,9 +39,9 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 
 ## ข้อกำหนดเบื้องต้น
 
-สร้างขึ้นสำหรับ [A-Frame Web Framework](https://aframe.io/) เวอร์ชัน 1.7.0 ขึ้นไป และต้องใช้เบราว์เซอร์ที่รองรับ Web XR ด้วย
+สร้างขึ้นสำหรับ [A-Frame Web Framework](https://aframe.io/) เวอร์ชัน 1.8.0 ขึ้นไป และต้องใช้เบราว์เซอร์ที่รองรับ Web XR ด้วย
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## การติดตั้ง
 
@@ -50,7 +50,7 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 การ build จากซอร์ส: เวอร์ชันอยู่ในไฟล์ `src/python/version.txt` (มีเพียง `1.3.0`) แก้ไขไฟล์นี้แล้วรัน `python3 src/python/make-combined.py` ซึ่งจะสร้างไฟล์ `.js`/`.min.js` ตามเวอร์ชัน เขียนทับสำเนาเสถียร `.master.js`/`.master.min.js` และลบไฟล์ของเวอร์ชันก่อนหน้าออกจาก `dist/`
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```

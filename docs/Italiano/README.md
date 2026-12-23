@@ -39,9 +39,9 @@ A-Starry-Sky è una cupola celeste per il [A-Frame Web Framework](https://aframe
 
 ## Prerequisiti
 
-Questo è realizzato per [A-Frame Web Framework](https://aframe.io/) versione 1.7.0+. Richiede inoltre un browser compatibile con Web XR.
+Questo è realizzato per [A-Frame Web Framework](https://aframe.io/) versione 1.8.0+. Richiede inoltre un browser compatibile con Web XR.
 
-`https://aframe.io/releases/1.7.0/aframe.min.js`
+`https://aframe.io/releases/1.8.0/aframe.min.js`
 
 ## Installazione
 
@@ -50,7 +50,7 @@ Copia *a-starry-sky.v1.3.0.min.js* e le cartelle *assets* e *wasm* nel tuo proge
 Compilazione dal codice sorgente: la versione si trova in `src/python/version.txt` (solo `1.3.0`). Modificala ed esegui `python3 src/python/make-combined.py`. Questo genera i file versionati `.js`/`.min.js`, sovrascrive le copie stabili `.master.js`/`.master.min.js` e rimuove da `dist/` i file della versione precedente.
 
 ```html
-<script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.0.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
