@@ -17,7 +17,7 @@ StarrySky.DefaultData.time;
               [now.getHours(),
                now.getMinutes(),
                now.getSeconds()].join(':'),
-    utcOffset: 7,
+    utcOffset: null, //Derived from the longitude in AssetManager
     speed: 1.0
   };
 })();

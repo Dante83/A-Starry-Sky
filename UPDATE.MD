@@ -1,3 +1,6 @@
+**Version 1.3.1**
+* A missing `<sky-utc-offset>` now defaults to the longitude's time zone, `round(longitude / 15)`, instead of UTC-7.
+
 **Version 1.3.0**
 * Collapsed the five lunar maps and the three star-data LUTs into texture arrays. The moon pass asked for 19 texture units against WebGL2's guaranteed 16, so it could not link at all on integrated graphics; it now needs 13, and the sky pass 11.
 * Stopped uploading 8-bit images as 32-bit float textures. A sampler returns the same value either way, so this recovers roughly 40MB of texture memory for nothing -- the star hash cubemap alone was 25MB.

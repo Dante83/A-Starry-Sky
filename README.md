@@ -113,7 +113,7 @@ Note that longitudes west of the [prime meridian](https://en.wikipedia.org/wiki/
 `<sky-time>` | Parent tag. Contains all child tags related to the date or time elements. | N/A
 `<sky-date>` | The local date-time string in the format **YEAR-MONTH-DAY HOUR:MINUTE:SECOND**/*2021-03-21 13:45:51*. Hour values are also based on a 0-23 hour system. 0 is 12 AM and 23 is 11PM. | Current Date
 `<sky-speed>` | The time multiplier used to speed up the astronomical calculations, or slow them down. | 1.0
-`<sky-utc-offset>` | The UTC-Offset for this location. Negative values are west of the [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian), contrary to longitude values. **Note that UTC Time does not follow DST** | -7
+`<sky-utc-offset>` | The UTC-Offset for this location. Negative values are west of the [prime meridian](https://en.wikipedia.org/wiki/Prime_meridian), contrary to longitude values. **Note that UTC Time does not follow DST** | `round(longitude / 15)`
 
 Set `<sky-date>` to the **local time** for your chosen location, then set `<sky-utc-offset>` to match that timezone. For example, New York City is UTC-4 (summer) or UTC-5 (winter) — DST is not applied automatically.
 

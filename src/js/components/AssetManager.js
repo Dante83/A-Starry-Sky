@@ -741,6 +741,10 @@ StarrySky.AssetManager = function(skyDirector){
       const defaultValues = self.starrySkyComponent.defaultValues;
       self.data.skyLocationData = self.hasSkyLocationTag ? self.skyLocationTag.data : defaultValues.location;
       self.data.skyTimeData = self.hasSkyTimeTag ? self.skyTimeTag.data : defaultValues.time;
+      if(self.data.skyTimeData.utcOffset === null){
+        //Stored negated, like <sky-utc-offset>: hours to add to local time to get UTC
+        self.data.skyTimeData.utcOffset = -Math.round(self.data.skyLocationData.longitude / 15.0);
+      }
       self.data.skyAtmosphericParameters = self.hasSkyAtmosphericParametersTag ? self.skyAtmosphericParametersTag.data : defaultValues.skyAtmosphericParameters;
       self.data.skyLighting = self.hasSkyLightingTag ? self.skyLightingTag.data : defaultValues.lighting;
       self.data.skyAurora = self.hasAuroraTag ? self.skyAuroraTag.data : defaultValues.skyAurora;
