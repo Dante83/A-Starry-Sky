@@ -108,9 +108,10 @@ export class CloudShadows {
     const throughEverything = Fn(function([c, towards]){
       const result = vec2(1.0, 0.0).toVar();
       //Only the heights that hold any cloud at all.
-      const bottom = select(U.cloudCoverage.greaterThan(0.0), D.shellBase(), float(1e9)).toVar();
-      const top = select(U.cloudCoverage.greaterThan(0.0), D.shellTop(), float(-1e9)).toVar();
-      If(U.midCloudCoverage.greaterThan(0.0), function(){
+      const lowOn = D.mostCoverage().greaterThan(0.0).toVar(), shell = D.shellOver(c.xz).toVar();
+      const bottom = select(lowOn, shell.x, float(1e9)).toVar();
+      const top = select(lowOn, shell.y, float(-1e9)).toVar();
+      If(D.mostMidCoverage().greaterThan(0.0), function(){
         bottom.assign(bottom.min(D.midBase()));
         top.assign(top.max(D.midTop()));
       });
@@ -244,7 +245,7 @@ export class CloudShadows {
     };
 
     this.tick = function(){
-      if(clouds.midCoverage > 0.0) tickMidMap();
+      if(clouds.midCoverage > 0.0 || (clouds.ahead && U.aheadMidCoverage.value > 0.0)) tickMidMap();
       if(ground.enabled) tickGround();
     };
   }

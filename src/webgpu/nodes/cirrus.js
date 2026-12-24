@@ -9,6 +9,7 @@
 //                                         outside of branches.
 import * as THREE from 'three/webgpu';
 import {Fn, If, float, vec2, vec3, vec4, mix, smoothstep, texture, uniform} from 'three/tsl';
+import {createAheadUniforms, updateAheadUniforms, aheadAt} from './cloud-density.js';
 import {METERS_TO_KM} from './atmosphere-functions.js';
 
 //Meters to a tile, and degrees off the wind: tufts, more tufts, and where they gather.
@@ -38,6 +39,7 @@ export function createCirrus(clouds){
     console.error(`Could not load the high clouds from ${StarrySky.assetPaths.cirrusMap}. Point <sky-cirrus-map> somewhere that has them.`);
   });
 
+  const ahead = createAheadUniforms();
   const cover = uniform(0.0), type = uniform(0.0), shellHeight = uniform(9000.0);
   //xy the wind's direction over the size of the tile, zw where the observer stands in it
   const layers = LAYERS.map(() => uniform(new THREE.Vector4()));
@@ -47,6 +49,7 @@ export function createCirrus(clouds){
   const update = function(settings, camera, t){
     cover.value = settings.highCoverage;
     type.value = settings.highType;
+    updateAheadUniforms(ahead, settings.ahead);
     shellHeight.value = settings.highHeight;
     const wind = settings.highVelocity, x = -camera.z, z = -camera.x;
     const step = angle !== null && t > previous && t - previous < HISTORY_MAX_GAP_MS ? t - previous : 0.0;
@@ -78,14 +81,20 @@ export function createCirrus(clouds){
     };
     const first = read(layers[0]).toVar(), second = read(layers[1]).toVar(), gather = read(layers[2]).b.toVar();
     const result = vec4(0.0).toVar();
-    const edge = cover.mul(-1.2).add(1.0).toVar();
+    const local = vec2(cover, type).toVar();
+    If(ahead.on.greaterThan(0.5), function(){
+      const {row, next, between} = aheadAt(ahead, point.xz);
+      local.assign(mix(ahead.high.element(row).yz, ahead.high.element(next).yz, between));
+    });
+    const edge = local.x.mul(-1.2).add(1.0).toVar();
     const patches = smoothstep(edge, edge.add(0.4), gather).toVar();
     If(patches.greaterThan(0.0).and(direction.y.greaterThan(0.0)), function(){
       const up = vec3(point.x, point.y.add(R), point.z).normalize().toVar();
       const slant = float(1.0).div(up.dot(direction).max(1.0 / MAX_SLANT));
-      const tufts = first.r.mul(first.r).add(second.r.mul(second.r).mul(cover)).mul(TUFT_DEPTH);
+      const tufts = first.r.mul(first.r).add(second.r.mul(second.r).mul(local.x)).mul(TUFT_DEPTH);
       const veil = first.g.mul(first.g).add(second.g.mul(second.g)).mul(0.5 * VEIL_DEPTH);
-      const depth = mix(tufts, veil, type).mul(patches).mul(slant).toVar();
+      //The heads of the tufts show as dots in a veil, so they go before it is whole
+      const depth = tufts.mul(smoothstep(0.0, 0.8, local.y).oneMinus()).add(veil.mul(local.y)).mul(patches).mul(slant).toVar();
 
       const kilometers = shellHeight.mul(METERS_TO_KM).toVar();
       const y = A.radiusToY(kilometers.add(A.C.radiusOfEarth)).toVar();

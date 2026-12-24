@@ -1,6 +1,7 @@
 **Unreleased**
 * Added **meteor showers** to the WebGPU build: thirteen showers and the strays of any night, at their true rates, with colours from measured meteor spectra. On by default; `<sky-meteor-rate>` turns them up, down or off. Try `examples/meteor-showers.html`.
 * Clouds can now change while the sky runs, in the WebGPU build: write cover, type, heights, wind or the new `density` to `assetManager.data.skyCloud` and the sky follows. Weather from the-cloud-factory uses this to roll fronts in.
+* Fronts in the WebGPU build: `data.skyCloud.ahead` lays weather out along the wind, so it comes over the horizon and crosses the sky. The format is described in `src/webgpu/nodes/cloud-density.js`.
 * Cirrus and cirrostratus in the WebGPU build: `<sky-high-cloud-coverage>` (0 to 100) and `<sky-high-cloud-type>` (0 streaks, 1 veil). They need the new `assets/cirrus` folder.
 * WebGPU clouds lose the sun and moon when these set at the cloud's own height. They stayed red until the sun was some 7 degrees down, long after the cirrus above had gone dark.
 * Fixed the sun, moon and planets, which were drawn at the opposite declination: June had December's sun. Existing skies will change, and the aurora's compass is now the right way round.

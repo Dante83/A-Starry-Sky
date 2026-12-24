@@ -9,7 +9,8 @@ import {CLOUD_DIFFUSION_K} from './cloud-density.js';
 const STEP_GROWTH = 0.004;
 const STEP_REFERENCE_DEPTH = 1500.0;
 const EMPTY_STRIDE = 3.0, EMPTY_RUN_BEFORE_STRIDE = 2;
-const MAX_STEPS = 192;
+//The second when a front may stand far off behind open sky, which takes many (cheap) steps to cross
+const MAX_STEPS = 192, MAX_STEPS_AHEAD = 512;
 const SKIN_STEP_FRACTION = 0.5, SKIN_TRANSMITTANCE = 0.2, SKIN_BISECTIONS = 4;
 const PHASE_FORWARD_G = 0.7, PHASE_BACKWARD_G = -0.2, PHASE_MIX = 0.5;
 const OCTAVES = 8;
@@ -126,7 +127,7 @@ export function createCloudMarch(A, U, C, D, T, M){
   const midShadow = function(p, light){
     const result = vec2(1.0).toVar();
     const h = D.height(p).toVar();
-    If(C.midCloudCoverage.greaterThan(0.0).and(h.lessThan(D.midBase())), function(){
+    If(D.mostMidCoverage().greaterThan(0.0).and(h.lessThan(D.midBase())), function(){
       const drop = D.midBase().add(D.midTop()).mul(0.5).sub(h).toVar();
       const reach = drop.div(light.position.dot(D.localUp(p)).max(0.05)).toVar();
       const uv = p.xz.add(light.position.xz.mul(reach)).div(T.shadowMapExtent).add(0.5).toVar();
@@ -154,13 +155,13 @@ export function createCloudMarch(A, U, C, D, T, M){
   const rayMarch = function(direction, texel, variant, midOnly, meanDepth){
     const cloud = vec4(0.0).toVar();
     const mu = direction.y;
-    const low = midOnly ? vec2(NO_INTERVAL, -NO_INTERVAL) : interval(C.cloudCoverage.greaterThan(0.0), mu, D.shellBase(), D.shellTop()).toVar();
-    const mid = interval(C.midCloudCoverage.greaterThan(0.0), mu, D.midBase(), D.midTop()).toVar();
+    const low = midOnly ? vec2(NO_INTERVAL, -NO_INTERVAL) : interval(D.mostCoverage().greaterThan(0.0), mu, D.shellBase(), D.shellTop()).toVar();
+    const mid = interval(D.mostMidCoverage().greaterThan(0.0), mu, D.midBase(), D.midTop()).toVar();
     const tStart = low.x.min(mid.x).toVar();
     const tEnd = low.y.max(mid.y).min(C.cloudCutoffDistance).toVar();
     If(tStart.lessThan(tEnd), function(){
       const baseStep = D.stepScale().mul(STEP_REFERENCE_DEPTH).div(M.steps).toVar();
-      const longReach = D.speciesTop(C.cloudType).sub(D.speciesBase(C.cloudType)).div(1800.0).max(1.0).toVar();
+      const longReach = D.speciesTop(D.tallestType()).sub(D.speciesBase(D.tallestType())).div(1800.0).max(1.0).toVar();
       const transmittance = float(1.0).toVar();
       const luminance = vec3(0.0).toVar();
       const depthWeight = float(0.0).toVar(), weightedDepth = float(0.0).toVar();
@@ -196,7 +197,7 @@ export function createCloudMarch(A, U, C, D, T, M){
       const skinStep = baseStep.mul(SKIN_STEP_FRACTION).toVar();
       const midSheetStep = C.midCloudType.mul(0.5).div(D.midExtinction()).toVar();
 
-      Loop({start: int(0), end: int(MAX_STEPS), name: 'marchStep'}, function(){
+      Loop({start: int(0), end: select(C.ahead.on.greaterThan(0.5), int(MAX_STEPS_AHEAD), int(MAX_STEPS)), name: 'marchStep'}, function(){
         If(t.greaterThanEqual(tEnd), () => { Break(); });
         //Clear air between the decks
         If(t.greaterThan(low.y).and(t.lessThan(mid.x)), function(){
@@ -206,12 +207,28 @@ export function createCloudMarch(A, U, C, D, T, M){
           emptyRun.assign(0);
           Continue();
         });
+        //The skin of a front far off needs no finer steps than the map can show
+        const skinHere = select(C.ahead.on.greaterThan(0.5), skinStep.max(t.mul(STEP_GROWTH * SKIN_STEP_FRACTION)), skinStep).toVar();
         const position = direction.mul(t).toVar();
         const height = D.height(position).toVar();
+        //Air known to be empty from the weather laid out ahead
+        If(C.ahead.on.greaterThan(0.5).and(t.lessThan(mid.x).or(t.greaterThan(mid.y))), function(){
+          const jump = D.clearAhead(position.xz, height, mu).toVar();
+          const usual = baseStep.max(t.mul(STEP_GROWTH)).mul(EMPTY_STRIDE).toVar();
+          If(t.lessThan(mid.x), () => { jump.assign(jump.min(mid.x.sub(t).add(1.0))); });
+          If(jump.greaterThan(usual), function(){
+            //As if by strides, so that what comes next is approached with the same care
+            lastStep.assign(usual);
+            wasEmpty.assign(1.0);
+            emptyRun.assign(EMPTY_RUN_BEFORE_STRIDE + 1);
+            t.addAssign(jump);
+            Continue();
+          });
+        });
         const inMidDeck = t.greaterThanEqual(mid.x).and(height.greaterThanEqual(D.midBase())).toVar();
         const dt = baseStep.max(t.mul(STEP_GROWTH)).mul(transmittance.mul(-2.0).add(3.0)).toVar();
-        const inSkin = t.lessThan(approachEnd.add(skinStep)).or(wasEmpty.lessThan(0.5).and(transmittance.greaterThan(SKIN_TRANSMITTANCE))).toVar();
-        If(inSkin, () => { dt.assign(dt.min(skinStep)); });
+        const inSkin = t.lessThan(approachEnd.add(skinHere)).or(wasEmpty.lessThan(0.5).and(transmittance.greaterThan(SKIN_TRANSMITTANCE))).toVar();
+        If(inSkin, () => { dt.assign(dt.min(skinHere)); });
         If(midSheetStep.greaterThan(0.0).and(inMidDeck), () => { dt.assign(dt.max(midSheetStep)); });
         const striding = emptyRun.greaterThan(EMPTY_RUN_BEFORE_STRIDE).and(inSkin.not()).toVar();
 
@@ -232,14 +249,14 @@ export function createCloudMarch(A, U, C, D, T, M){
         emptyRun.assign(0);
 
         const extinction = D.densityFull(position, t).toVar();
-        If(extinction.greaterThan(0.0).and(wasEmpty.greaterThan(0.5)).and(lastStep.greaterThan(skinStep.mul(1.01))), function(){
+        If(extinction.greaterThan(0.0).and(wasEmpty.greaterThan(0.5)).and(lastStep.greaterThan(skinHere.mul(1.01))), function(){
           const outside = t.sub(lastStep).toVar(), inside = t.toVar();
           Loop({start: int(0), end: int(SKIN_BISECTIONS), name: 'bisection'}, function(){
             const middle = outside.add(inside).mul(0.5).toVar();
             If(D.densityCheap(direction.mul(middle), middle).greaterThan(0.0), () => { inside.assign(middle); }).Else(() => { outside.assign(middle); });
           });
           approachEnd.assign(inside);
-          t.assign(outside.add(blueNoise.mul(skinStep)));
+          t.assign(outside.add(blueNoise.mul(skinHere)));
           lastStep.assign(0.0);
           Continue();
         });

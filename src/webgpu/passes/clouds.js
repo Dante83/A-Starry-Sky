@@ -107,7 +107,7 @@ export class CloudRenderer {
       const lowTop = Math.min(lowBase + speciesValue(SPECIES_DEPTHS, clouds.type), clouds.endHeight);
       M.lowHeight.value = 0.5 * (lowBase + Math.max(lowTop, lowBase));
       M.midHeight.value = clouds.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + clouds.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]));
-      M.midSplit.value = clouds.midCoverage > 0.0 ? clouds.midHeight : 1e9;
+      M.midSplit.value = clouds.midCoverage > 0.0 || clouds.ahead ? clouds.midHeight : 1e9;
     };
     //One fixed tile of noise, which the march walks through time itself.
     const blueNoise = texture(assetManager.images.blueNoiseImages[0] || new THREE.DataTexture(new Uint8Array(4), 1, 1));

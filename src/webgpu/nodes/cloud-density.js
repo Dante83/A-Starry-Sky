@@ -17,10 +17,13 @@
 //  D.height(q), D.localUp(q), D.distanceToHeight(mu, H)       the curved layers
 //  D.speciesBase(type), D.speciesTop(type)                    meters
 //  D.shellBase(), D.shellTop(), D.shapeScale(), D.stepScale() the low deck
+//  D.shellOver(xz)                                            its base and top near one place
+//  D.clearAhead(xz, height, mu)                              meters free of low cloud, with C.ahead on
+//  D.mostCoverage(), D.mostMidCoverage(), D.tallestType()     the most there is in sight
 //  D.midBase(), D.midTop(), D.midExtinction()                 the mid deck
 //Every texture read names its level, so all of them are safe inside branches and loops.
 import * as THREE from 'three/webgpu';
-import {Fn, If, float, int, vec2, vec3, mix, select, smoothstep, texture, texture3D, uniform, uniformArray} from 'three/tsl';
+import {Fn, If, float, int, vec2, vec3, vec4, mix, select, smoothstep, texture, texture3D, uniform, uniformArray} from 'three/tsl';
 
 //Every cloud texture repeats over this many meters, whatever cloudShapeScale is.
 export const CLOUD_NOISE_WRAP = 360000.0;
@@ -87,6 +90,40 @@ const COVERAGE_TABLES = [
 
 //Heaps come at 1, 1.2, 1.5, 2, 3 or 6 times the size, so that their noise still tiles.
 const shapeScaleOf = type => 6.0 / Math.max(Math.round(6.0 / speciesValue(SPECIES_SCALES, type)), 1);
+//Weather on its way. data.skyCloud.ahead, when set, lays the weather out along the wind, so that a
+//front comes up over the horizon and crosses the sky:
+//  {towards: Vector2, first, spacing, places: Float32Array}
+//towards is the unit direction the weather comes from (sky frame, x north, y west); places holds
+//AHEAD_PLACES rows, spacing meters apart along it, the first at first meters. The rows should
+//ride along with the weather: move first, and give a row new values only when it is out of sight.
+export const AHEAD_PLACES = 32;
+//coverage, type, density, startHeight, midCoverage, highCoverage, highType, unused
+export const AHEAD_STRIDE = 8;
+export const createAheadUniforms = () => ({
+  on: uniform(0.0),
+  //xy towards, z where the first row is, w one over the spacing
+  line: uniform(new THREE.Vector4(1.0, 0.0, 0.0, 0.0)),
+  low: uniformArray(Array.from({length: AHEAD_PLACES}, () => new THREE.Vector4()), 'vec4'),
+  //mid coverage, high coverage, high type, size of the heaps
+  high: uniformArray(Array.from({length: AHEAD_PLACES}, () => new THREE.Vector4(0.0, 0.0, 0.0, 1.0)), 'vec4')
+});
+export function updateAheadUniforms(W, ahead){
+  W.on.value = ahead ? 1.0 : 0.0;
+  if(!ahead) return;
+  W.line.value.set(ahead.towards.x, ahead.towards.y, ahead.first, 1.0 / ahead.spacing);
+  const p = ahead.places;
+  for(let i = 0, k = 0; i < AHEAD_PLACES; ++i, k += AHEAD_STRIDE){
+    W.low.array[i].set(p[k], p[k + 1], p[k + 2], p[k + 3]);
+    W.high.array[i].set(p[k + 4], p[k + 5], p[k + 6], shapeScaleOf(p[k + 1]));
+  }
+}
+//The rows either side of a place, and how far it is from one to the other.
+export const aheadAt = function(W, xz){
+  const at = xz.dot(W.line.xy).sub(W.line.z).mul(W.line.w).clamp(0.0, AHEAD_PLACES - 1.001).toVar();
+  const row = int(at).toVar();
+  return {row, next: row.add(1), between: at.sub(float(row)).toVar()};
+};
+
 //Seconds for one size of heap to dissolve into the next.
 const SHAPE_FADE_SECONDS = 15.0;
 
@@ -116,7 +153,13 @@ export function createCloudUniforms(skyDirector){
     cloudWindDirection: uniform(wind),
     midCloudCoverage: uniform(clouds.midCoverage),
     midCloudType: uniform(clouds.midType),
-    midCloudHeight: uniform(clouds.midHeight)
+    midCloudHeight: uniform(clouds.midHeight),
+    ahead: createAheadUniforms(),
+    //The low deck's lowest base and highest top anywhere in sight, its tallest type and most cover
+    aheadLow: uniform(new THREE.Vector4()),
+    aheadMidCoverage: uniform(0.0),
+    //For each row, the heights that can hold low cloud, x to y, or an empty range
+    aheadShells: uniformArray(Array.from({length: AHEAD_PLACES}, () => new THREE.Vector2()), 'vec2')
   };
 }
 
@@ -135,6 +178,27 @@ export function updateCloudUniforms(U, clouds, seconds){
   if(scales.z === 0.0) scales.y = shapeScaleOf(clouds.type);
   if(scales.y !== scales.x) scales.z += seconds / SHAPE_FADE_SECONDS;
   if(scales.z >= 1.0) scales.set(scales.y, scales.y, 0.0);
+
+  const ahead = clouds.ahead, most = U.aheadLow.value;
+  updateAheadUniforms(U.ahead, ahead);
+  if(!ahead) return;
+  most.set(1e9, 0.0, 0.0, 0.0);
+  U.aheadMidCoverage.value = 0.0;
+  for(let i = 0; i < AHEAD_PLACES; ++i){
+    const [coverage, type, , start, mid] = ahead.places.subarray(i * AHEAD_STRIDE);
+    const reach = 0.5 * CLOUD_TYPE_VARIATION;
+    const base = t => start * speciesValue(SPECIES_BASE_FRACTIONS, t);
+    //Depth and base both rise with type, so the ends of its range are the ends of the shell
+    const bottom = base(type - reach), top = Math.min(base(type + reach) + speciesValue(SPECIES_DEPTHS, type + reach), clouds.endHeight);
+    U.aheadShells.array[i].set(coverage > 0.0 ? bottom : 1e9, coverage > 0.0 ? top : -1e9);
+    if(Math.abs(ahead.first + i * ahead.spacing) > clouds.cutoffDistance + ahead.spacing) continue;
+    U.aheadMidCoverage.value = Math.max(U.aheadMidCoverage.value, mid);
+    if(!(coverage > 0.0)) continue;
+    most.x = Math.min(most.x, bottom);
+    most.y = Math.max(most.y, top);
+    most.z = Math.max(most.z, type);
+    most.w = Math.max(most.w, coverage);
+  }
 }
 
 export function createCloudDensity(U){
@@ -161,10 +225,49 @@ export function createCloudDensity(U){
     const leg = i => mix(float(table[i]), float(table[i + 1]), s.sub(i));
     return select(s.lessThan(1.0), leg(0), select(s.lessThan(2.0), leg(1), select(s.lessThan(3.0), leg(2), leg(3))));
   };
-  const speciesBase = type => U.cloudStartHeight.mul(speciesKey(type, SPECIES_BASE_FRACTIONS));
-  const speciesTop = type => speciesBase(type).add(speciesKey(type, SPECIES_DEPTHS)).min(U.cloudEndHeight);
-  const shellBase = () => speciesBase(U.cloudType.sub(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0));
-  const shellTop = () => speciesTop(U.cloudType.add(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0));
+  const travelling = U.ahead.on.greaterThan(0.5);
+  const speciesBase = (type, start = U.cloudStartHeight) => start.mul(speciesKey(type, SPECIES_BASE_FRACTIONS));
+  const speciesTop = (type, start) => speciesBase(type, start).add(speciesKey(type, SPECIES_DEPTHS)).min(U.cloudEndHeight);
+  const lowestType = type => type.sub(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0), highestType = type => type.add(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0);
+  const shellBase = () => select(travelling, U.aheadLow.x, speciesBase(lowestType(U.cloudType)));
+  const shellTop = () => select(travelling, U.aheadLow.y, speciesTop(highestType(U.cloudType)));
+  //What there is anywhere in sight
+  const mostCoverage = () => select(travelling, U.aheadLow.w, U.cloudCoverage);
+  const mostMidCoverage = () => select(travelling, U.aheadMidCoverage, U.midCloudCoverage);
+  const tallestType = () => select(travelling, U.aheadLow.z, U.cloudType);
+  //The low deck over one place: {coverage, type, density, start, scales}
+  const lowHere = function(xz){
+    const here = vec4(U.cloudCoverage, U.cloudType, U.cloudDensity, U.cloudStartHeight).toVar(), sizes = vec3(U.cloudShapeScales).toVar();
+    If(travelling, function(){
+      const {row, next, between} = aheadAt(U.ahead, xz);
+      here.assign(mix(U.ahead.low.element(row), U.ahead.low.element(next), between));
+      sizes.assign(vec3(U.ahead.high.element(row).w, U.ahead.high.element(next).w, between));
+      If(sizes.x.equal(sizes.y), () => { sizes.z.assign(0.0); });
+    });
+    return {coverage: here.x, type: here.y, density: here.z, start: here.w, scales: sizes};
+  };
+  const midCoverageHere = function(xz){
+    const coverage = float(U.midCloudCoverage).toVar();
+    If(travelling, function(){
+      const {row, next, between} = aheadAt(U.ahead, xz);
+      coverage.assign(mix(U.ahead.high.element(row).x, U.ahead.high.element(next).x, between));
+    });
+    return coverage;
+  };
+  //How far a rising ray can safely jump from here without meeting low cloud, h being its height
+  //and mu its sine. A tenth of a row: cover grows from nothing at the edge of one, so little is lost.
+  const clearAhead = function(xz, h, mu){
+    const {row, next} = aheadAt(U.ahead, xz);
+    const a = U.aheadShells.element(row).toVar(), b = U.aheadShells.element(next).toVar();
+    const under = a.x.min(b.x).sub(h).toVar(), over = h.sub(a.y.max(b.y));
+    const jump = float(0.1).div(U.ahead.line.w).toVar();
+    return select(over.greaterThan(0.0), jump, under.max(0.0).div(mu.max(0.02)).min(jump));
+  };
+  //The heights that can hold low cloud over one place, for rays that stay near it. x base, y top
+  const shellOver = function(xz){
+    const here = lowHere(xz);
+    return vec2(speciesBase(lowestType(here.type), here.start), speciesTop(highestType(here.type), here.start));
+  };
   const scales = U.cloudShapeScales;
   const shapeFade = () => smoothstep(0.0, 1.0, scales.z);
   const shapeScale = () => mix(scales.x, scales.y, shapeFade());
@@ -198,14 +301,15 @@ export function createCloudDensity(U){
   //is no cloud; here inCloud(weather) builds what happens where there is some.
   const lowWeather = function(q, distance, inCloud){
     const h = height(q).toVar();
-    If(h.greaterThan(shellBase()).and(h.lessThan(shellTop())).and(distance.lessThan(U.cloudCutoffDistance)).and(U.cloudCoverage.greaterThan(0.0)), function(){
+    If(h.greaterThan(shellBase()).and(h.lessThan(shellTop())).and(distance.lessThan(U.cloudCutoffDistance)).and(mostCoverage().greaterThan(0.0)), function(){
+      const here = lowHere(q.xz), scales = here.scales, shapeFade = smoothstep(0.0, 1.0, scales.z).toVar();
       const noisePosition = vec3(q.x.add(U.cloudNoiseOffset.x), h, q.z.add(U.cloudNoiseOffset.y)).toVar();
       const map = weatherMap(noisePosition.xz.div(CLOUD_WEATHER_TILE)).toVar();
-      const c = U.cloudCoverage;
+      const c = here.coverage;
       const coverage = c.add(map.b.sub(0.5).mul(CLOUD_COVERAGE_VARIATION * 4.0).mul(c).mul(c.oneMinus())).clamp(0.0, 1.0).toVar();
-      const type = U.cloudType.add(map.a.sub(0.5).mul(CLOUD_TYPE_VARIATION)).clamp(0.0, 1.0).toVar();
-      const base = speciesBase(type).toVar();
-      const hf = h.sub(base).div(speciesTop(type).sub(base).max(1.0)).toVar();
+      const type = here.type.add(map.a.sub(0.5).mul(CLOUD_TYPE_VARIATION)).clamp(0.0, 1.0).toVar();
+      const base = speciesBase(type, here.start).toVar();
+      const hf = h.sub(base).div(speciesTop(type, here.start).sub(base).max(1.0)).toVar();
       If(hf.greaterThan(0.0).and(hf.lessThan(1.0)).and(coverage.greaterThan(0.0)), function(){
         const stratiform = stratiformWeight(type).toVar();
         const heaps = map.r.toVar();
@@ -213,7 +317,7 @@ export function createCloudDensity(U){
           heaps.assign(weatherMap(noisePosition.xz.div(scales.x.mul(CLOUD_WEATHER_TILE))).r);
         });
         If(scales.z.greaterThan(0.0), function(){
-          heaps.assign(mix(heaps, weatherMap(noisePosition.xz.div(scales.y.mul(CLOUD_WEATHER_TILE))).r, shapeFade()));
+          heaps.assign(mix(heaps, weatherMap(noisePosition.xz.div(scales.y.mul(CLOUD_WEATHER_TILE))).r, shapeFade));
         });
         const sheet = smoothstep(0.2, 0.8, map.b).mul(0.5).add(0.5);
         const footprint = mix(heaps, sheet, stratiform);
@@ -225,7 +329,7 @@ export function createCloudDensity(U){
           .mul(linearGradient(0.0, U.cloudFadeInEndPercent.mul(0.25).max(1e-3), hf));
         const fade = farFade(distance).mul(layerFade).mul(hf.mul(0.75).add(0.25)).toVar();
         If(density.mul(fade).greaterThan(0.0), function(){
-          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: scales.x.mul(CLOUD_SHAPE_TILE), nextShapeTile: scales.y.mul(CLOUD_SHAPE_TILE)});
+          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: scales.x.mul(CLOUD_SHAPE_TILE), nextShapeTile: scales.y.mul(CLOUD_SHAPE_TILE), shapeFade, thickness: here.density});
         });
       });
     });
@@ -233,12 +337,12 @@ export function createCloudDensity(U){
 
   const midWeather = function(q, distance, inCloud){
     const h = height(q).toVar();
-    If(h.greaterThan(midBase()).and(h.lessThan(midTop())).and(distance.lessThan(U.cloudCutoffDistance)).and(U.midCloudCoverage.greaterThan(0.0)), function(){
+    If(h.greaterThan(midBase()).and(h.lessThan(midTop())).and(distance.lessThan(U.cloudCutoffDistance)).and(mostMidCoverage().greaterThan(0.0)), function(){
       const noisePosition = vec3(q.x.add(U.cloudNoiseOffset.x), h, q.z.add(U.cloudNoiseOffset.y)).toVar();
       const hf = h.sub(midBase()).div(midKey(MID_CLOUD_DEPTHS)).toVar();
       const [ox, oy] = MID_CLOUD_PATCH_OFFSET;
       const patches = weatherMap(noisePosition.xz.add(vec2(ox, oy)).div(MID_CLOUD_PATCH_TILE)).toVar();
-      const c = U.midCloudCoverage;
+      const c = midCoverageHere(q.xz);
       const coverage = c.add(patches.b.sub(0.5).mul(MID_CLOUD_COVERAGE_VARIATION * 4.0).mul(c).mul(c.oneMinus())).clamp(0.0, 1.0).toVar();
       If(coverage.greaterThan(0.0), function(){
         const stratiform = U.midCloudType;
@@ -262,7 +366,7 @@ export function createCloudDensity(U){
         const layerFade = mix(linearGradient(1.0, 0.9, hf).mul(linearGradient(0.0, 0.025, hf)).mul(hf.mul(0.75).add(0.25)), float(1.0), stratiform);
         const fade = farFade(distance).mul(layerFade).toVar();
         If(density.mul(fade).greaterThan(0.0), function(){
-          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: float(MID_CLOUD_SHAPE_TILE)});
+          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: float(MID_CLOUD_SHAPE_TILE), thickness: float(1.0)});
         });
       });
     });
@@ -270,8 +374,8 @@ export function createCloudDensity(U){
 
   const erodeShape = function(w, strength){
     const shape = texture3D(U.cloudBaseNoise, w.noisePosition.div(w.shapeTile)).level(0).r.toVar();
-    if(w.nextShapeTile) If(scales.z.greaterThan(0.0), function(){
-      shape.assign(mix(shape, texture3D(U.cloudBaseNoise, w.noisePosition.div(w.nextShapeTile)).level(0).r, shapeFade()));
+    if(w.nextShapeTile) If(w.shapeFade.greaterThan(0.0), function(){
+      shape.assign(mix(shape, texture3D(U.cloudBaseNoise, w.noisePosition.div(w.nextShapeTile)).level(0).r, w.shapeFade));
     });
     const amount = mix(float(CLOUD_BASE_EROSION), float(1.0), linearGradient(0.0, 0.2, w.heightFraction)).mul(strength);
     return remap01(w.density, shape.oneMinus().mul(amount), 1.0).clamp(0.0, 1.0).toVar();
@@ -281,7 +385,7 @@ export function createCloudDensity(U){
   const meanModifier = billowy => mix(float(CLOUD_DETAIL_MEAN_WISPY), float(CLOUD_DETAIL_MEAN_BILLOWY), billowy);
 
   const decks = {
-    low: {weather: lowWeather, shape: () => float(1.0), detail: () => float(1.0), scale: () => U.cloudDensity.mul(CLOUD_DENSITY_SCALE), detailTile: CLOUD_DETAIL_TILE},
+    low: {weather: lowWeather, shape: () => float(1.0), detail: () => float(1.0), scale: () => float(CLOUD_DENSITY_SCALE), detailTile: CLOUD_DETAIL_TILE},
     mid: {weather: midWeather, shape: () => midKey(MID_CLOUD_SHAPE_AMOUNTS), detail: () => midKey(MID_CLOUD_DETAIL_AMOUNTS), scale: midExtinction, detailTile: MID_CLOUD_DETAIL_TILE}
   };
   //A Fn with a layout becomes a WGSL function, but three keeps its code for every later shader,
@@ -309,7 +413,7 @@ export function createCloudDensity(U){
       const result = float(0.0).toVar();
       deck.weather(q, distance, function(w){
         const modifier = meanModifier(billowyShare(w)).mul(deck.detail());
-        result.assign(erodeDetail(erodeShape(w, deck.shape()), modifier).mul(w.fade).mul(deck.scale()));
+        result.assign(erodeDetail(erodeShape(w, deck.shape()), modifier).mul(w.fade).mul(w.thickness.mul(deck.scale())));
       });
       return result;
     });
@@ -326,7 +430,7 @@ export function createCloudDensity(U){
             const detail = texture3D(U.cloudDetailNoise, w.noisePosition.add(bend).div(deck.detailTile)).level(0).r.toVar();
             modifier.assign(mix(modifier, mix(detail.pow(6.0), detail.oneMinus(), billowy), detailWeight));
           });
-          result.assign(erodeDetail(density, modifier.mul(deck.detail())).mul(w.fade).mul(deck.scale()));
+          result.assign(erodeDetail(density, modifier.mul(deck.detail())).mul(w.fade).mul(w.thickness.mul(deck.scale())));
         });
       });
       return result;
@@ -345,7 +449,8 @@ export function createCloudDensity(U){
     }),
     lowDensityFull: low.densityFull, lowDensityCheap: low.densityCheap, lowMayHaveDensity: low.mayHaveDensity,
     midDensityFull: mid.densityFull, midDensityCheap: mid.densityCheap, midMayHaveDensity: mid.mayHaveDensity,
-    height, localUp, distanceToHeight, speciesBase, speciesTop, shellBase, shellTop, shapeScale, stepScale,
+    height, localUp, distanceToHeight, speciesBase, speciesTop, shellBase, shellTop, shellOver, clearAhead, shapeScale, stepScale,
+    mostCoverage, mostMidCoverage, tallestType, midCoverageHere,
     midBase, midTop, midExtinction
   };
 }

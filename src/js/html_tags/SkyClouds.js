@@ -59,6 +59,8 @@ StarrySky.DefaultData.skyCloud = {
   highType: 0.0,
   highHeight: 9000.0,
   highVelocity: new THREE.Vector2(60.0, 40.0),
+  //Weather on its way over the horizon, WebGPU only: see src/webgpu/nodes/cloud-density.js.
+  ahead: null,
   cloudsEnabled: false
 };
 
