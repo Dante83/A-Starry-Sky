@@ -249,7 +249,10 @@ export function createCloudMarch(A, U, C, D, T, M){
         emptyRun.assign(0);
 
         const extinction = D.densityFull(position, t).toVar();
-        If(extinction.greaterThan(0.0).and(wasEmpty.greaterThan(0.5)).and(lastStep.greaterThan(skinHere.mul(1.01))), function(){
+        //Not in a sheet whose own steps are longer than the skin: it would step over the edge just
+        //found, find it again, and so on until the steps ran out and left a pinhole.
+        const seeksEdge = inMidDeck.and(midSheetStep.greaterThan(skinHere)).not();
+        If(extinction.greaterThan(0.0).and(seeksEdge).and(wasEmpty.greaterThan(0.5)).and(lastStep.greaterThan(skinHere.mul(1.01))), function(){
           const outside = t.sub(lastStep).toVar(), inside = t.toVar();
           Loop({start: int(0), end: int(SKIN_BISECTIONS), name: 'bisection'}, function(){
             const middle = outside.add(inside).mul(0.5).toVar();
@@ -324,6 +327,10 @@ export function createCloudMarch(A, U, C, D, T, M){
   return {meanSkyRadiance, rayMarch};
 }
 
+//How much of a new sample goes in. Taken whole, the thin bright rims of clouds near the sun
+//flickered: each frame's noise stood until its texel's next turn. Less is calmer, but lags.
+const SAMPLE_SHARE = 0.4;
+
 //Carries last frame's march along with the wind and the camera, and puts in the texels
 //marched this frame. L: {packed, packedDepth, history, historyDepth} texture nodes.
 //Returns [cloud, depth texel].
@@ -334,6 +341,14 @@ export function mergeAt(texel, size, L, M, C){
   If(texel.sub(block.mul(M.side)).equal(M.offset).all().and(packedDepth.b.greaterThan(0.5)), function(){
     cloud.assign(L.packed.load(block));
     depthTexel.assign(packedDepth);
+    const direction = mapDirection(vec2(texel).add(0.5).div(size)).toVar();
+    const previousUV = reproject(direction, packedDepth.r.mul(1000.0), M, C).toVar();
+    const p = previousUV.xy.mul(2.0).sub(1.0).toVar();
+    //side 1 is a fresh start, or everything marched every frame: nothing to add to
+    If(M.side.greaterThan(1).and(direction.y.greaterThan(0.0)).and(previousUV.z.greaterThan(0.0)).and(p.dot(p).lessThanEqual(1.0)), function(){
+      const before = catmullRom(L.history, previousUV.xy, float(size)).toVar();
+      cloud.assign(mix(vec4(before.rgb, before.a.min(1.0)), cloud, SAMPLE_SHARE));
+    });
   }).Else(function(){
     const direction = mapDirection(vec2(texel).add(0.5).div(size)).toVar();
     If(direction.y.greaterThan(0.0), function(){
