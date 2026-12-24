@@ -55,6 +55,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   this.finalLSRT;
   this.speed;
   this.interpolationT = 0.0;
+  //When the current stretch between two worker states began. The engine keeps time in 32 bit floats, so it
+  //is only told the time since then: hours into a session the full clock would move the sky in visible steps.
+  this.initialAstronomicalT = 0.0;
   this.finalAstronomicalT = TWENTY_MINUTES;
   this.exposureT = 0.0;
   this.time = 0.0;
@@ -328,8 +331,12 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     //Set initial values to final values in module and update our final values to the values
     //returned from our worker.
     Module._updateFinalAstronomicalValues(self.astroPositions_f_ptr, self.astronomicalLinearValues_f_ptr);
-    self.finalAstronomicalT = self.interpolationT + TWENTY_MINUTES;
-    Module._updateAstronomicalTimeData(self.interpolationT, self.finalAstronomicalT, intitialLSRT, self.finalLSRT);
+    //The new stretch starts where the last one was due to end, not at this frame, which is already a little
+    //past it: starting here held the whole sky still for a frame. Only a long gap starts over from now.
+    const overshoot = self.interpolationT - self.finalAstronomicalT;
+    self.initialAstronomicalT = overshoot < TWENTY_MINUTES ? self.finalAstronomicalT : self.interpolationT;
+    self.finalAstronomicalT = self.initialAstronomicalT + TWENTY_MINUTES;
+    Module._updateAstronomicalTimeData(0.0, TWENTY_MINUTES, intitialLSRT, self.finalLSRT);
 
     //Return the final state back to the worker thread so it can determine the state five minutes from now
     self.webAssemblyWorker.postMessage({
@@ -383,7 +390,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       }
 
       //Update our sky state
-      self.skyState.LSRT = Module._tick_astronomicalInterpolations(self.interpolationT);
+      self.skyState.LSRT = Module._tick_astronomicalInterpolations(self.interpolationT - self.initialAstronomicalT);
 
       //Get our camera position
       if(self.camera !== self.parentComponent.el.sceneEl.camera){
@@ -682,8 +689,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
         self.astronomicalLinearValues_ptr, self.rotatedAstroDepedentValues_ptr);
       Module._updateFinalAstronomicalValues(self.astroPositions_f_ptr, self.astronomicalLinearValues_f_ptr);
       self.finalLSRT = self.finalStateFloat32Array[14];
-      self.finalAstronomicalT = self.interpolationT + TWENTY_MINUTES;
-      Module._updateAstronomicalTimeData(self.interpolationT, self.finalAstronomicalT, initialStateFloat32Array[14], self.finalLSRT);
+      self.initialAstronomicalT = self.interpolationT;
+      self.finalAstronomicalT = self.initialAstronomicalT + TWENTY_MINUTES;
+      Module._updateAstronomicalTimeData(0.0, TWENTY_MINUTES, initialStateFloat32Array[14], self.finalLSRT);
 
       self.skyState = {
         sun: {
@@ -893,7 +901,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
 
   this.updateAutoExposure = async function(deltaT){
 
-    Module._setSunAndMoonTimeTo(self.interpolationT + 2.0 * HALF_A_SECOND * self.speed);
+    Module._setSunAndMoonTimeTo(self.interpolationT - self.initialAstronomicalT + 2.0 * HALF_A_SECOND * self.speed);
     self.exposureVariables.sunPosition.fromArray(self.rotatedAstroPositions.slice(0, 3));
     self.exposureVariables.moonPosition.fromArray(self.rotatedAstroPositions.slice(3, 6));
     self.exposureVariables.sunHorizonFade = self.rotatedAstroDependentValues[0];
