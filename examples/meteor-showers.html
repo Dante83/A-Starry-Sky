@@ -1,0 +1,148 @@
+<!-- <!DOCTYPE html> -->
+
+<html>
+  <head>
+
+    <meta charset="UTF-8">
+    <title>Meteor showers - A-Starry-Sky on WebGPU</title>
+
+    <!--Meta-->
+    <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no,user-scalable=no,maximum-scale=1">
+
+    <!-- Built for A-Frame -->
+    <!--WebGPU needs A-Frame's module build, from its development branch until 1.9: the released
+        builds bundle the WebGL renderer. Both it and the sky take three from this map.-->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.webgpu.js",
+          "three/webgpu": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.webgpu.js",
+          "three/tsl": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.tsl.js"
+        }
+      }
+    </script>
+    <script type="module" src="https://cdn.jsdelivr.net/gh/aframevr/aframe@master/dist/aframe-master.module.min.js"></script>
+
+    <!--Shared with the WebGL2 build. Deferred, so they run after A-Frame and in this order.-->
+    <script defer src="../dist/wasm/interpolation-engine.js"></script>
+    <script defer src="../src/js/StarrySky.js"></script>
+    <script defer src="../src/js/html_tags/HTMLTagUtils.js"></script>
+    <script defer src="../src/js/html_tags/SkyAssetsDir.js"></script>
+    <script defer src="../src/js/html_tags/SkyLighting.js"></script>
+    <script defer src="../src/js/html_tags/SkyAtmosphericParameters.js"></script>
+    <script defer src="../src/js/html_tags/SkyLocation.js"></script>
+    <script defer src="../src/js/html_tags/SkyTime.js"></script>
+    <script defer src="../src/js/html_tags/SkyAurora.js"></script>
+    <script defer src="../src/js/html_tags/SkyClouds.js"></script>
+    <script defer src="../src/js/html_tags/SkyMilkyWay.js"></script>
+    <script defer src="../src/js/html_tags/SkyHalos.js"></script>
+    <script defer src="../src/js/html_tags/SkyMeteors.js"></script>
+    <script defer src="../src/js/components/LightingManager.js"></script>
+    <script defer src="../src/js/components/AssetManager.js"></script>
+    <script defer src="../src/js/components/SkyDirector.js"></script>
+    <script defer src="../src/js/primitives/a-starry-sky.js"></script>
+    <script defer src="../src/js/components/starry-sky-wrapper.js"></script>
+
+    <!--The WebGPU renderers-->
+    <script type="module" src="../src/webgpu/index.js"></script>
+
+    <!--A page for trying the showers out. Each opens near its peak, on a night in the next few
+        years with no moon, and its radiant well up. Times are local, at UTC-7.-->
+    <script>
+      //name, date, latitude, radiant's azimuth (degrees east of north), rate to open with, peak ZHR, km/s, note
+      var SHOWERS = {
+        storm: ['Meteor storm', '2028-11-17 04:00:00', 15, 73, 3000, 15, 71, 'The Leonids at 3000 times a normal year, about as good as 1833 or 1966.'],
+        geminids: ['Geminids', '2029-12-14 02:00:00', 33, -90, 10, 150, 35, 'The richest of the year. Dense stones from an asteroid, slow and white.'],
+        perseids: ['Perseids', '2035-08-13 03:30:00', 40, 39, 10, 110, 59, 'Fast and bright, green at the top of the trail, and some leave a glow behind.'],
+        quadrantids: ['Quadrantids', '2028-01-04 03:00:00', 35, 49, 10, 80, 41, 'A sharp peak that lasts only a few hours.'],
+        'eta-aquariids': ['Eta Aquariids', '2030-05-06 04:30:00', 0, 91, 10, 50, 66, 'Dust from Halley\'s comet. Very fast, with long trails.'],
+        'delta-aquariids': ['Southern delta Aquariids', '2033-07-31 02:00:00', -20, 10, 20, 25, 41, 'Faint and steady, best from the south.'],
+        orionids: ['Orionids', '2025-10-21 04:00:00', 20, 130, 20, 20, 66, 'Halley\'s comet again, on the way back out.'],
+        lyrids: ['Lyrids', '2028-04-22 03:30:00', 35, 97, 20, 18, 49, 'Recorded for 2,700 years.'],
+        leonids: ['Leonids', '2028-11-17 04:00:00', 15, 73, 20, 15, 71, 'The fastest of all. Quiet in most years; see the storm.'],
+        ursids: ['Ursids', '2028-12-22 01:30:00', 45, 18, 20, 10, 33, 'Small and brief, from near the pole star.'],
+        'southern-taurids': ['Southern Taurids', '2024-11-05 00:30:00', 20, -174, 40, 7, 27, 'Few, slow and often bright.'],
+        'northern-taurids': ['Northern Taurids', '2028-11-12 00:30:00', 25, -156, 40, 5, 29, 'The other half of the Taurids.'],
+        capricornids: ['Alpha Capricornids', '2025-07-31 00:00:00', -15, -23, 40, 5, 23, 'Few and slow.'],
+        draconids: ['Draconids', '2034-10-08 20:00:00', 45, -52, 40, 5, 20, 'The slowest, and as fragile as soot. Seen in the evening.'],
+        ordinary: ['An ordinary night', '2024-03-10 03:30:00', 35, 60, 1, 0, 0, 'No shower, only the strays of any night: one every few minutes.']
+      };
+      var shower = new URLSearchParams(location.search).get('shower');
+      if(!SHOWERS.hasOwnProperty(shower)) shower = 'storm';
+    </script>
+    <style>
+      #sky-menu { position: fixed; z-index: 9999; top: 12px; right: 12px; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.65); color: #fff; font: 13px/1.4 system-ui, sans-serif; }
+      #sky-missing { position: fixed; z-index: 9999; inset: auto 12px 12px; padding: 12px; border-radius: 8px; background: #600; color: #fff; font: 15px/1.4 system-ui, sans-serif; }
+      #sky-menu { width: 280px; box-sizing: border-box; }
+      #sky-menu p { margin: 8px 0 0; }
+      #sky-menu select { width: 100%; padding: 5px 8px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fc8; font: inherit; }
+      #sky-menu label { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      #sky-menu input { flex: 1; min-width: 0; accent-color: #fc8; }
+      #sky-menu span { min-width: 52px; text-align: right; }
+    </style>
+  </head>
+  <body>
+    <a-scene light="defaultLightsEnabled: false" shadow="type: pcfsoft">
+      <!-- <a-entity fps-counter></a-entity> -->
+
+      <!-- Sky Setup: the shower picked in the menu, written in before the sky reads its tags -->
+      <script>
+        document.write('<a-starry-sky web-worker-src="../dist/wasm/starry-sky-web-worker.js">' +
+          '<sky-location><sky-latitude>' + SHOWERS[shower][2] + '</sky-latitude><sky-longitude>-105</sky-longitude></sky-location>' +
+          '<sky-time><sky-date>' + SHOWERS[shower][1] + '</sky-date><sky-utc-offset>-7</sky-utc-offset><sky-speed>1</sky-speed></sky-time>' +
+          '<sky-lighting><sky-atmospheric-perspective-type>advanced</sky-atmospheric-perspective-type></sky-lighting>' +
+          '<sky-meteors><sky-meteor-rate>' + SHOWERS[shower][4] + '</sky-meteor-rate></sky-meteors></a-starry-sky>');
+      </script>
+
+      <a-assets>
+        <a-asset-item id="low-poly-desert" src="./assets/3d-models/low-poly-desert.glb" ></a-asset-item>
+      </a-assets>
+
+      <a-entity id="rig" position="25 0.0 25">
+        <a-entity id="eye" camera look-controls wasd-controls="acceleration: 100"></a-entity>
+      </a-entity>
+
+      <!-- Scene Setup-->
+      <a-entity gltf-model="#low-poly-desert" position="0 0" shadow="cast: false"></a-entity>
+    </a-scene>
+    <div id="sky-menu">
+      <select title="Shower"></select>
+      <label>Rate<input type="range" min="0" max="100" step="1"><span></span></label>
+      <p id="sky-facts"></p>
+      <p id="sky-note"></p>
+    </div>
+    <script>
+      (function(){
+        var menu = document.getElementById('sky-menu'), select = menu.querySelector('select');
+        var slider = menu.querySelector('input'), value = menu.querySelector('span'), it = SHOWERS[shower];
+        Object.keys(SHOWERS).forEach(function(key){
+          select.add(new Option(SHOWERS[key][0], key, false, key === shower));
+        });
+        select.addEventListener('change', function(){ location.search = '?shower=' + select.value; });
+
+        //0 is none, 25 is the true rate, and every 25 after that is about twenty times more
+        var rateAt = function(v){ return v === 0 ? 0 : Math.pow(10000, (v - 25) / 75); };
+        slider.value = Math.round(25 + 75 * Math.log(it[4]) / Math.log(10000));
+        var show = function(rate){ value.textContent = 'x' + (rate >= 10 ? Math.round(rate) : rate.toFixed(1)); };
+        show(it[4]);
+        slider.addEventListener('input', function(){
+          var rate = rateAt(Number(slider.value));
+          StarrySky.DefaultData.skyMeteors.rate = rate;
+          show(rate);
+        });
+        document.getElementById('sky-facts').textContent = it[5] ? 'In truth up to ' + it[5] + ' an hour, at ' + it[6] + ' km/s.' : '';
+        document.getElementById('sky-note').textContent = it[7];
+
+        //Look up, a little to one side of where they stream from
+        var eye = document.getElementById('eye');
+        var face = function(){
+          var look = eye.components['look-controls'];
+          look.pitchObject.rotation.x = 38 * Math.PI / 180;
+          look.yawObject.rotation.y = -(it[3] + 40) * Math.PI / 180;
+        };
+        if(eye.hasLoaded) face(); else eye.addEventListener('loaded', face);
+      })();
+    </script>
+    <script>window.addEventListener('starry-sky-webgpu-missing', function(e){ document.body.insertAdjacentHTML('beforeend', '<div id="sky-missing">' + e.detail + '</div>'); });</script>
+  </body>
+</html>

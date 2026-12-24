@@ -77,6 +77,8 @@ const double LIMITING_MAGNITUDE = 6.5;     //the sky a ZHR is quoted for
 //tests/meteors/meteors.mjs measures it. Bright meteors are seen from far off, low down, so a
 //shower rich in them (a small r) has more outside the field.
 static double shareInView(double r){ return 0.352 + 0.065 * (r - 2.0); }
+//Turned up past this, only the richest shower grows, as it does in a real storm
+const float MOST_OF_THE_REST = 10.0f;
 const double FARTHEST = 600.0;             //km along the ground
 const double SKY_EARTH_RADIUS = 6371.0;
 
@@ -97,6 +99,19 @@ static double noticed(double magnitudesAboveLimit){
   if(at < 0.0){ return 0.0; }
   int i = static_cast<int>(at);
   return i >= 40 ? 1.0 : NOTICED[i] + (NOTICED[i + 1] - NOTICED[i]) * (at - i);
+}
+
+//Degrees of solar longitude since a shower's peak, -180 to 180
+static double sincePeak(const MeteorSource& shower, double sun){
+  return fmod(fmod(sun - shower.longitude, 360.0) + 540.0, 360.0) - 180.0;
+}
+static double activity(const MeteorSource& shower, double from){
+  const double away = fabs(from);
+  //Past the longest listed activity there is nothing to tell from the sporadics
+  if(away > 40.0){ return 0.0; }
+  const double zhr = shower.zhr * ((1.0 - shower.background) * pow(10.0, -away * (from < 0.0 ? shower.rise : shower.fall))
+    + shower.background * pow(10.0, -away * (from < 0.0 ? shower.backgroundRise : shower.backgroundFall)));
+  return zhr < 0.3 ? 0.0 : zhr;
 }
 
 MeteorShowers::MeteorShowers(Location* locationRef){
@@ -123,6 +138,12 @@ int MeteorShowers::fill(double solarLongitude, double siderealTime, double secon
   const double sinLatitude = sin(latitude), cosLatitude = cos(latitude);
   const double obliquity = 23.4393 * DEG_2_RAD;
   const double STEP = 5.0;
+  int richest = -1;
+  double most = 0.0;
+  for(int i = 0; i < NUMBER_OF_SHOWERS; ++i){
+    const double zhr = activity(SHOWERS[i], sincePeak(SHOWERS[i], solarLongitude));
+    if(zhr > most){ most = zhr; richest = i; }
+  }
   for(double t = 0.0; t < seconds; t += STEP){
     const double step = std::min(STEP, seconds - t);
     const double sun = solarLongitude + skySpeed * t * INV_SECONDS_IN_DAY * 0.98564736;
@@ -133,12 +154,9 @@ int MeteorShowers::fill(double solarLongitude, double siderealTime, double secon
       const MeteorSource& source = isShower ? SHOWERS[i] : SPORADICS[i - NUMBER_OF_SHOWERS];
       double zhr = source.zhr, ra, dec;
       if(isShower){
-        const double from = fmod(fmod(sun - source.longitude, 360.0) + 540.0, 360.0) - 180.0;
-        const double away = fabs(from);
-        zhr *= (1.0 - source.background) * pow(10.0, -away * (from < 0.0 ? source.rise : source.fall))
-          + source.background * pow(10.0, -away * (from < 0.0 ? source.backgroundRise : source.backgroundFall));
-        //Past the longest listed activity there is nothing to tell from the sporadics
-        if(away > 40.0 || zhr < 0.3){ continue; }
+        const double from = sincePeak(source, sun);
+        zhr = activity(source, from);
+        if(zhr <= 0.0){ continue; }
         ra = (source.ra + source.raDrift * from) * DEG_2_RAD;
         dec = (source.dec + source.decDrift * from) * DEG_2_RAD;
       }
@@ -154,7 +172,7 @@ int MeteorShowers::fill(double solarLongitude, double siderealTime, double secon
         cos(dec) * sin(hourAngle)};
       const bool fromAnywhere = i == NUMBER_OF_SHOWERS + NUMBER_OF_SPORADICS - 1;
       if(!fromAnywhere && radiant[1] <= 0.0){ continue; }
-      const double expected = rate * zhr * (fromAnywhere ? 1.0 : radiant[1]) / shareInView(source.r) * step * INV_SECONDS_IN_HOUR;
+      const double expected = (i == richest ? rate : std::min(rate, MOST_OF_THE_REST)) * zhr * (fromAnywhere ? 1.0 : radiant[1]) / shareInView(source.r) * step * INV_SECONDS_IN_HOUR;
       //Poisson, by counting arrivals
       for(double arrival = -log(random()); arrival < expected && count < maximum; arrival -= log(random())){
         if(fromAnywhere){

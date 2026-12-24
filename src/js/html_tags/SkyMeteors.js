@@ -4,7 +4,8 @@ window.customElements.define('sky-meteor-rate', class extends HTMLElement{});
 //Drawn by the WebGPU build only.
 StarrySky.DefaultData.skyMeteors = {
   //How many times the true number of shooting stars. 1 is what a person would see from a dark
-  //place on that date, showers and all; 0 is none. Read every frame, so it can be changed
+  //place on that date, showers and all; 0 is none. Past 10 only the richest shower keeps
+  //growing, so a few thousand on its night is a meteor storm. Read every frame, so it can be changed
   //while the sky runs.
   rate: 1.0
 };
