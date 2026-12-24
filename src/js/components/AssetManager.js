@@ -1,5 +1,8 @@
 StarrySky.AssetManager = function(skyDirector){
   this.skyDirector = skyDirector;
+  //Set here, not only by the caller: with the page already loaded, this constructor starts the
+  //sky before it returns.
+  skyDirector.assetManager = this;
   this.data = {};
   this.images = {
     moonImages: {},
@@ -136,6 +139,14 @@ StarrySky.AssetManager = function(skyDirector){
       colorSpace: THREE.LinearSRGBColorSpace,
       generateMipmaps: false
     });
+
+    //The WebGPU build brings its own copy, as it cannot run the GLSL below.
+    if(builder.blitAtlasToArray){
+      builder.blitAtlasToArray(renderer, arrayRenderTarget, atlasTexture, atlas.columns, numberOfRows);
+      atlasTexture.dispose();
+      this.images.haloImages.haloMaps = builder.finalize(renderer, arrayRenderTarget);
+      return this.images.haloImages.haloMaps;
+    }
 
     //Layer row 0 is psi = 0, the top row of a tile. A loaded image is flipped so that its top
     //row sits at v = 1, hence the 1 - .. below. The layer's pixel centres land exactly on the

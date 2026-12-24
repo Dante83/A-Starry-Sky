@@ -1,0 +1,89 @@
+<!-- <!DOCTYPE html> -->
+
+<html>
+  <head>
+
+    <meta charset="UTF-8">
+    <title>A-Starry-Sky on WebGPU</title>
+
+    <!--Meta-->
+    <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no,user-scalable=no,maximum-scale=1">
+
+    <!-- Built for A-Frame -->
+    <!--WebGPU needs A-Frame's module build, from its development branch until 1.9: the released
+        builds bundle the WebGL renderer. Both it and the sky take three from this map.-->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.webgpu.js",
+          "three/webgpu": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.webgpu.js",
+          "three/tsl": "https://cdn.jsdelivr.net/npm/super-three@0.185.0/build/three.tsl.js"
+        }
+      }
+    </script>
+    <script type="module" src="https://cdn.jsdelivr.net/gh/aframevr/aframe@master/dist/aframe-master.module.min.js"></script>
+
+    <!--Shared with the WebGL2 build. Deferred, so they run after A-Frame and in this order.-->
+    <script defer src="../dist/wasm/interpolation-engine.js"></script>
+    <script defer src="../src/js/StarrySky.js"></script>
+    <script defer src="../src/js/html_tags/HTMLTagUtils.js"></script>
+    <script defer src="../src/js/html_tags/SkyAssetsDir.js"></script>
+    <script defer src="../src/js/html_tags/SkyLighting.js"></script>
+    <script defer src="../src/js/html_tags/SkyAtmosphericParameters.js"></script>
+    <script defer src="../src/js/html_tags/SkyLocation.js"></script>
+    <script defer src="../src/js/html_tags/SkyTime.js"></script>
+    <script defer src="../src/js/html_tags/SkyAurora.js"></script>
+    <script defer src="../src/js/html_tags/SkyClouds.js"></script>
+    <script defer src="../src/js/html_tags/SkyMilkyWay.js"></script>
+    <script defer src="../src/js/html_tags/SkyHalos.js"></script>
+    <script defer src="../src/js/components/LightingManager.js"></script>
+    <script defer src="../src/js/components/AssetManager.js"></script>
+    <script defer src="../src/js/components/SkyDirector.js"></script>
+    <script defer src="../src/js/primitives/a-starry-sky.js"></script>
+    <script defer src="../src/js/components/starry-sky-wrapper.js"></script>
+
+    <!--The WebGPU renderers-->
+    <script type="module" src="../src/webgpu/index.js"></script>
+
+    <!--The menu of skies-->
+    <script src="./desert-webgpu-scenes.js"></script>
+    <script>
+      var sceneName = new URLSearchParams(location.search).get('scene');
+      if(!SCENES.hasOwnProperty(sceneName)) sceneName = 'desert';
+    </script>
+    <style>
+      #sky-menu { position: fixed; z-index: 9999; top: 12px; right: 12px; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.65); color: #fff; font: 13px/1.4 system-ui, sans-serif; }
+      #sky-missing { position: fixed; z-index: 9999; inset: auto 12px 12px; padding: 12px; border-radius: 8px; background: #600; color: #fff; font: 15px/1.4 system-ui, sans-serif; }
+      #sky-menu select { max-width: 280px; padding: 5px 8px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fc8; font: inherit; }
+      #sky-menu label { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      #sky-menu input { flex: 1; min-width: 0; accent-color: #fc8; }
+      #sky-menu span { min-width: 34px; text-align: right; }
+    </style>
+  </head>
+  <body>
+    <a-scene light="defaultLightsEnabled: false" shadow="type: pcfsoft">
+      <!-- <a-entity fps-counter></a-entity> -->
+
+      <!-- Sky Setup: the scene picked in the menu, written in before the sky reads its tags -->
+      <script>
+        document.write('<a-starry-sky web-worker-src="../dist/wasm/starry-sky-web-worker.js">' + SCENES[sceneName].inner + '</a-starry-sky>');
+      </script>
+
+      <a-assets>
+        <a-asset-item id="low-poly-desert" src="./assets/3d-models/low-poly-desert.glb" ></a-asset-item>
+      </a-assets>
+
+      <a-entity id="rig" position="25 0.0 25">
+        <a-entity camera look-controls wasd-controls="acceleration: 100"></a-entity>
+      </a-entity>
+
+      <!-- Scene Setup-->
+      <a-entity gltf-model="#low-poly-desert" position="0 0" shadow="cast: false"></a-entity>
+
+      <!-- Test Cube for Lighting -->
+      <a-box color="white" position="0 2 -5" scale="0.5 0.5 0.5" shadow="cast: true; receive: true" animation="property: rotation; to: 0 360 0; dur: 10000; loop: true" animation__float="property: position; to: 0 2.5 -5; dur: 3000; dir: alternate; easing: easeInOutSine; loop: true"></a-box>
+    </a-scene>
+    <script>mountSkyMenu(sceneName);</script>
+    <script>window.addEventListener('starry-sky-webgpu-missing', function(e){ document.body.insertAdjacentHTML('beforeend', '<div id="sky-missing">' + e.detail + '</div>'); });</script>
+  </body>
+</html>

@@ -55,6 +55,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   this.finalLSRT;
   this.speed;
   this.interpolationT = 0.0;
+  //When the current stretch between two worker states began. The engine keeps time in 32 bit floats, so it
+  //is only told the time since then: hours into a session the full clock would move the sky in visible steps.
+  this.initialAstronomicalT = 0.0;
   this.finalAstronomicalT = TWENTY_MINUTES;
   this.exposureT = 0.0;
   this.time = 0.0;
@@ -250,6 +253,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   //specialized by feature flags and by which branch of the uber-shader they compiled.
   this.auditTextureUnitBudget = function(){
     const renderer = self.renderer;
+    //The WebGPU renderer has no GL program to count.
+    if(renderer.isWebGPURenderer){
+      return null;
+    }
     const gl = renderer.getContext();
     const textureUnitLimit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
 
@@ -324,8 +331,12 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     //Set initial values to final values in module and update our final values to the values
     //returned from our worker.
     Module._updateFinalAstronomicalValues(self.astroPositions_f_ptr, self.astronomicalLinearValues_f_ptr);
-    self.finalAstronomicalT = self.interpolationT + TWENTY_MINUTES;
-    Module._updateAstronomicalTimeData(self.interpolationT, self.finalAstronomicalT, intitialLSRT, self.finalLSRT);
+    //The new stretch starts where the last one was due to end, not at this frame, which is already a little
+    //past it: starting here held the whole sky still for a frame. Only a long gap starts over from now.
+    const overshoot = self.interpolationT - self.finalAstronomicalT;
+    self.initialAstronomicalT = overshoot < TWENTY_MINUTES ? self.finalAstronomicalT : self.interpolationT;
+    self.finalAstronomicalT = self.initialAstronomicalT + TWENTY_MINUTES;
+    Module._updateAstronomicalTimeData(0.0, TWENTY_MINUTES, intitialLSRT, self.finalLSRT);
 
     //Return the final state back to the worker thread so it can determine the state five minutes from now
     self.webAssemblyWorker.postMessage({
@@ -379,7 +390,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       }
 
       //Update our sky state
-      self.skyState.LSRT = Module._tick_astronomicalInterpolations(self.interpolationT);
+      self.skyState.LSRT = Module._tick_astronomicalInterpolations(self.interpolationT - self.initialAstronomicalT);
 
       //Get our camera position
       if(self.camera !== self.parentComponent.el.sceneEl.camera){
@@ -678,8 +689,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
         self.astronomicalLinearValues_ptr, self.rotatedAstroDepedentValues_ptr);
       Module._updateFinalAstronomicalValues(self.astroPositions_f_ptr, self.astronomicalLinearValues_f_ptr);
       self.finalLSRT = self.finalStateFloat32Array[14];
-      self.finalAstronomicalT = self.interpolationT + TWENTY_MINUTES;
-      Module._updateAstronomicalTimeData(self.interpolationT, self.finalAstronomicalT, initialStateFloat32Array[14], self.finalLSRT);
+      self.initialAstronomicalT = self.interpolationT;
+      self.finalAstronomicalT = self.initialAstronomicalT + TWENTY_MINUTES;
+      Module._updateAstronomicalTimeData(0.0, TWENTY_MINUTES, initialStateFloat32Array[14], self.finalLSRT);
 
       self.skyState = {
         sun: {
@@ -771,6 +783,17 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     return false;
   });
 
+  //WebGPU can only read a target back asynchronously, so its survey renderer brings its own
+  //readSurvey, which returns a promise. WebGL 2 reads it here and returns nothing.
+  this.readMeteringSurvey = function(renderTarget, output){
+    const surveyRenderer = self.renderers.meteringSurveyRenderer;
+    if(surveyRenderer.readSurvey){
+      return surveyRenderer.readSurvey(renderTarget, output);
+    }
+    const size = surveyRenderer.meteringSurveyTextureSize;
+    self.renderer.readRenderTargetPixels(renderTarget, 0, 0, size, size, output);
+  }
+
   this.initializeAutoExposure = async function(){
       const meteringTextureSize = self.renderers.meteringSurveyRenderer.meteringSurveyTextureSize;
       const numberOfPixelsInMeteringBuffer = meteringTextureSize * meteringTextureSize;
@@ -796,7 +819,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       let skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
       const transferableSkyIntialLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
       const transferableIntialSkyLightingFloat32Array = new Float32Array(transferableSkyIntialLightingBuffer);
-      self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, transferableIntialSkyLightingFloat32Array);
+      let pendingRead = self.readMeteringSurvey(skyRenderTarget, transferableIntialSkyLightingFloat32Array);
+      if(pendingRead){
+        await pendingRead;
+      }
 
       //Determine if our sun is the dominant light source when we start
       self.dominantLightIsSun0 = true;
@@ -821,7 +847,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
       self.transferableSkyFinalLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
       self.transferableSkyFinalLightingFloat32Array = new Float32Array(self.transferableSkyFinalLightingBuffer);
-      self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, self.transferableSkyFinalLightingFloat32Array);
+      pendingRead = self.readMeteringSurvey(skyRenderTarget, self.transferableSkyFinalLightingFloat32Array);
+      if(pendingRead){
+        await pendingRead;
+      }
 
       //Get the look at target for our camera to see where we are looking
       const cameraLookAtTarget = new THREE.Vector3(self.camera.matrix.elements[8], self.camera.matrix.elements[9], self.camera.matrix.elements[10]);
@@ -870,10 +899,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       ]);
   }
 
-  this.updateAutoExposure = function(deltaT){
-    const meteringTextureSize = self.renderers.meteringSurveyRenderer.meteringSurveyTextureSize;
+  this.updateAutoExposure = async function(deltaT){
 
-    Module._setSunAndMoonTimeTo(self.interpolationT + 2.0 * HALF_A_SECOND * self.speed);
+    Module._setSunAndMoonTimeTo(self.interpolationT - self.initialAstronomicalT + 2.0 * HALF_A_SECOND * self.speed);
     self.exposureVariables.sunPosition.fromArray(self.rotatedAstroPositions.slice(0, 3));
     self.exposureVariables.moonPosition.fromArray(self.rotatedAstroPositions.slice(3, 6));
     self.exposureVariables.sunHorizonFade = self.rotatedAstroDependentValues[0];
@@ -886,7 +914,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     const moonIntensityf = self.astronomicalLinearValues[2];
     const renderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
     self.transferableSkyFinalLightingFloat32Array = new Float32Array(self.transferableSkyFinalLightingBuffer);
-    self.renderer.readRenderTargetPixels(renderTarget, 0, 0, meteringTextureSize, meteringTextureSize, self.transferableSkyFinalLightingFloat32Array);
+    const pendingRead = self.readMeteringSurvey(renderTarget, self.transferableSkyFinalLightingFloat32Array);
+    if(pendingRead){
+      await pendingRead;
+    }
 
     //Once we know what the final estimated position will be, we determine if the final dominant light will be the sun
     //or not
@@ -971,7 +1002,41 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     }
   }
 
-  if(document.readyState === "complete" || document.readyState === "interactive"){
+  if(self.renderer.isWebGPURenderer){
+    //Nothing can be computed or uploaded until the device has been handed out.
+    const reportNoSky = function(message){
+      console.error(message);
+      window.dispatchEvent(new CustomEvent('starry-sky-webgpu-missing', {detail: message}));
+    };
+    self.renderer.init().then(function(){
+      if(!self.renderer.backend.isWebGPUBackend){
+        //three quietly falls back to WebGL2, which has none of the compute this sky runs on.
+        reportNoSky('A-Starry-Sky: this browser gave no WebGPU device, so there is no sky. Reload to try again, or use the WebGL2 build.');
+        return;
+      }
+      const start = function(){
+        self.assetManager = new StarrySky.AssetManager(self);
+      };
+      if(StarrySky.webgpuLoaded){
+        start();
+        return;
+      }
+      //One file that fails to download is enough to keep src/webgpu/index.js from ever running.
+      window.addEventListener('starry-sky-webgpu-loaded', start, {once: true});
+      const checkLoaded = function(){
+        if(!StarrySky.webgpuLoaded){
+          reportNoSky('A-Starry-Sky: the WebGPU renderers did not load, so there is no sky yet. Reload to try again.');
+        }
+      };
+      if(document.readyState === 'complete'){
+        checkLoaded();
+      }
+      else{
+        window.addEventListener('load', checkLoaded, {once: true});
+      }
+    });
+  }
+  else if(document.readyState === "complete" || document.readyState === "interactive"){
     self.assetManager = new StarrySky.AssetManager(self);
   }
   else{
