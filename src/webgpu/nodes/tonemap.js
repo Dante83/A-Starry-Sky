@@ -2,7 +2,7 @@
 //AES fit in the dark, where Neutral has no toe.
 import {Fn, float, vec3, mix, select, smoothstep} from 'three/tsl';
 
-const aesFilmic = c => c.mul(c.mul(2.51).add(0.03)).div(c.mul(c.mul(2.43).add(0.59)).add(0.14)).clamp(0.0, 1.0);
+export const aesFilmic = c => c.mul(c.mul(2.51).add(0.03)).div(c.mul(c.mul(2.43).add(0.59)).add(0.14)).clamp(0.0, 1.0);
 
 const pbrNeutral = Fn(function([input]){
   const start = 0.76, desaturation = 0.15;

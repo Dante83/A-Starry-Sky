@@ -11,10 +11,10 @@ const DEG = Math.PI / 180;
 const NAMES = ['Quadrantids', 'Lyrids', 'Eta Aquariids', 'Alpha Capricornids', 'S. delta Aquariids', 'Perseids', 'Draconids', 'Orionids', 'S. Taurids',
   'N. Taurids', 'Leonids', 'Geminids', 'Ursids', 'helion', 'antihelion', 'north apex', 'south apex', 'north toroidal', 'south toroidal', 'anywhere'];
 const state = M._malloc(27 * 4), out = M._malloc(MAXIMUM * STRIDE * 4);
-function batch(place, date, {seconds = 300, speed = 1, rate = 1, seed = 1} = {}){
+function batch(place, date, {seconds = 300, speed = 1, rate = 1, faintest = 99, seed = 1} = {}){
   M._setupSky(...place, ...date, state);
   const lst = M.HEAPF32[state / 4 + 14];
-  const count = M._updateMeteors(...date, seconds, speed, rate, seed, out, MAXIMUM);
+  const count = M._updateMeteors(...date, seconds, speed, rate, faintest, seed, out, MAXIMUM);
   const list = [];
   for(let i = 0; i < count; ++i){
     const f = M.HEAPF32.slice(out / 4 + i * STRIDE, out / 4 + (i + 1) * STRIDE);
@@ -164,7 +164,9 @@ const g = PEAKS[11], one = batch(g.place, g.date, {rate: 5}), two = batch(g.plac
 check(one.list.length > 5 && JSON.stringify(one.list) === JSON.stringify(two.list), 'the same seed gives the same meteors');
 check(JSON.stringify(one.list) !== JSON.stringify(three.list), 'another seed gives others');
 check(batch(g.place, g.date, {rate: 0}).list.length === 0, 'a rate of 0 gives none');
-const all = [...Object.values(pools).flat(), ...batch(g.place, g.date, {rate: 100, seconds: 300}).list];
+const fireballs = batch(g.place, g.date, {rate: 20, faintest: -8}).list;
+check(fireballs.length > 20 && fireballs.every(m => m.magnitude <= -8), `asked for fireballs, it gives fireballs: ${fireballs.length}, lasting ${median(fireballs.map(m => m.duration)).toFixed(1)} s, brightest at ${median(fireballs.map(m => m.peakHeight)).toFixed(0)} km`);
+const all = [...fireballs, ...Object.values(pools).flat(), ...batch(g.place, g.date, {rate: 100, seconds: 300}).list];
 check(all.every(m => m.raw.every(Number.isFinite)), 'no NaN');
 check(all.every(m => m.track.every((k, i) => k.light >= 0 && k.rgb.every(v => v >= 0) && (i === 0 || k.s >= m.track[i - 1].s))), 'tracks run forwards, and nothing is negative');
 check(one.list.every((m, i) => i === 0 || m.start >= one.list[i - 1].start), 'meteors come in the order they start');

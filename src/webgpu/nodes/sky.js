@@ -216,5 +216,5 @@ export function createSkyNodes(A, U, T){
   const cloudMap = direction => select(direction.y.lessThan(-0.06), vec4(0.0), T.cloudMap.sample(mapUV(direction)).level(0));
   const aurora = direction => select(direction.y.lessThanEqual(0.0), vec3(0.0), T.auroraMap.sample(mapUV(direction)).level(0).rgb.mul(DARK_SKY_LUMINANCE));
 
-  return {tableUV, transmittance, sunlitAir, moonlitAir, airglow, starExposure, galacticLight, halos, cloudMap, aurora, mapUV};
+  return {tableUV, transmittance, inscattering, sunlitAir, moonlitAir, airglow, starExposure, galacticLight, halos, cloudMap, aurora, mapUV};
 }

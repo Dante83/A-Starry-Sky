@@ -35,6 +35,7 @@ window.HARNESS = {
         worker.addEventListener('message', e => { if(e.data.eventType === director.EVENT_RETURN_METEORS && askedAt) batch = batch || e.data.meteors; });
       }
       wanted.rate = meteors ? meteors.rate : 0;
+      wanted.faintest = meteors?.faintest ?? 99;
     }
     const aim = function(){
       const list = [];

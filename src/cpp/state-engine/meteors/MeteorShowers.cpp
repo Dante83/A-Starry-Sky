@@ -117,6 +117,7 @@ static double activity(const MeteorSource& shower, double from){
 MeteorShowers::MeteorShowers(Location* locationRef){
   location = locationRef;
   state = 1;
+  faintestMagnitude = LIMITING_MAGNITUDE + 0.4;
 }
 
 //Mulberry32
@@ -131,8 +132,9 @@ double MeteorShowers::gaussian(){
   return sqrt(-2.0 * log(random())) * cos(PI_TIMES_TWO * random());
 }
 
-int MeteorShowers::fill(double solarLongitude, double siderealTime, double seconds, double skySpeed, float rate, unsigned int seed, float* out, int maximum){
+int MeteorShowers::fill(double solarLongitude, double siderealTime, double seconds, double skySpeed, float rate, double faintest, unsigned int seed, float* out, int maximum){
   state = seed;
+  faintestMagnitude = std::min(faintest, LIMITING_MAGNITUDE + 0.4);
   int count = 0;
   const double latitude = location->lat * DEG_2_RAD;
   const double sinLatitude = sin(latitude), cosLatitude = cos(latitude);
@@ -208,7 +210,7 @@ bool MeteorShowers::make(const MeteorSource& source, const double* radiant, floa
   bool seen = false;
   for(int attempt = 0; attempt < 20000 && !seen; ++attempt){
     //N(brighter than m) goes as r^m
-    magnitude = LIMITING_MAGNITUDE + 0.4 + log(random()) / log(source.r);
+    magnitude = faintestMagnitude + log(random()) / log(source.r);
     const double ground = FARTHEST * sqrt(random()), azimuth = PI_TIMES_TWO * random();
     x = ground * cos(azimuth);
     z = ground * sin(azimuth);

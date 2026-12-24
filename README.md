@@ -609,7 +609,7 @@ Tag | Description | Default Value
 </a-starry-sky>
 ```
 
-Meteors fall in real time whatever `<sky-speed>` is, so a time-lapse is not flooded with them. `examples/meteor-showers.html` opens on the peak of each shower.
+Meteors fall in real time whatever `<sky-speed>` is, so a time-lapse is not flooded with them. The rare fireball lights up the air around it and the land below. `examples/meteor-showers.html` opens on the peak of each shower.
 
 ## Enabling Halos, Sundogs and Arcs
 

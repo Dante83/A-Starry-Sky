@@ -21,11 +21,12 @@ public:
   MeteorShowers(Location* locationRef);
   //Fills out with the meteors of the next stretch of time, in order of their start, and
   //returns how many. solarLongitude is J2000, in degrees, and siderealTime is local, in
-  //radians, both at the start; skySpeed is how fast they move against real time.
-  int fill(double solarLongitude, double siderealTime, double seconds, double skySpeed, float rate, unsigned int seed, float* out, int maximum);
+  //radians, both at the start; nothing fainter than magnitude faintest is made; skySpeed is how fast they move against real time.
+  int fill(double solarLongitude, double siderealTime, double seconds, double skySpeed, float rate, double faintest, unsigned int seed, float* out, int maximum);
 private:
   Location* location;
   unsigned int state;
+  double faintestMagnitude;
   double random();
   double gaussian();
   bool make(const MeteorSource& source, const double* radiant, float* out);

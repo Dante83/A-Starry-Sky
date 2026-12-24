@@ -7,7 +7,10 @@ StarrySky.DefaultData.skyMeteors = {
   //place on that date, showers and all; 0 is none. Past 10 only the richest shower keeps
   //growing, so a few thousand on its night is a meteor storm. Read every frame, so it can be changed
   //while the sky runs.
-  rate: 1.0
+  rate: 1.0,
+  //Nothing fainter than this magnitude falls. 99 leaves it to nature; -8 is fireballs only,
+  //as many of them as there would have been meteors. For demos and set pieces.
+  faintest: 99.0
 };
 
 class SkyMeteors extends HTMLElement {

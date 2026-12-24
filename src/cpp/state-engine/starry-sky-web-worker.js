@@ -169,6 +169,7 @@ function returnMeteors(postObject){
     postObject.duration,
     postObject.speed,
     postObject.rate,
+    postObject.faintest,
     postObject.seed,
     meteorsPtr,
     MAXIMUM_METEORS

@@ -52,6 +52,7 @@
       //name, date, latitude, radiant's azimuth (degrees east of north), rate to open with, peak ZHR, km/s, note
       var SHOWERS = {
         storm: ['Meteor storm', '2028-11-17 04:00:00', 15, 73, 3000, 15, 71, 'The Leonids at 3000 times a normal year, about as good as 1833 or 1966.'],
+        fireballs: ['Fireballs', '2035-08-13 03:30:00', 40, 39, 2, 0, 0, 'Perseids of magnitude -8 and brighter, which light up the air and the land. You could wait years for one of these.', -8],
         geminids: ['Geminids', '2029-12-14 02:00:00', 33, -90, 10, 150, 35, 'The richest of the year. Dense stones from an asteroid, slow and white.'],
         perseids: ['Perseids', '2035-08-13 03:30:00', 40, 39, 10, 110, 59, 'Fast and bright, green at the top of the trail, and some leave a glow behind.'],
         quadrantids: ['Quadrantids', '2028-01-04 03:00:00', 35, 49, 10, 80, 41, 'A sharp peak that lasts only a few hours.'],
@@ -130,6 +131,7 @@
           StarrySky.DefaultData.skyMeteors.rate = rate;
           show(rate);
         });
+        window.addEventListener('DOMContentLoaded', function(){ StarrySky.DefaultData.skyMeteors.faintest = it[8] || 99; });
         document.getElementById('sky-facts').textContent = it[5] ? 'In truth up to ' + it[5] + ' an hour, at ' + it[6] + ' km/s.' : '';
         document.getElementById('sky-note').textContent = it[7];
 
