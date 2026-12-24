@@ -18,15 +18,45 @@ window.HARNESS = {
     const renderer = sceneEl.renderer;
     renderer.setAnimationLoop(null);
     await new Promise(r => setTimeout(r, 200));
-    const s = window.HARNESS_SCENE || {look: [20, 5]};
+    const s = {look: [20, 5], ...window.HARNESS_SCENE};
     const isGPU = !!renderer.isWebGPURenderer;
     const component = director.parentComponent;
     const camera = sceneEl.camera;
+    //Meteors come at random, so none unless the scene wants them, and then always the same ones.
+    const meteors = s.meteors, wanted = director.assetManager.data.skyMeteors;
+    let askedAt = 0, batch = null, target = null, jump = 0;
+    if(wanted){
+      if(meteors){
+        const worker = director.webAssemblyWorker, post = worker.postMessage;
+        worker.postMessage = function(m){
+          if(m.eventType === director.EVENT_REQUEST_METEORS){ m.seed = meteors.seed ?? 7; askedAt = director.time; }
+          return post.apply(worker, arguments);
+        };
+        worker.addEventListener('message', e => { if(e.data.eventType === director.EVENT_RETURN_METEORS && askedAt) batch = batch || e.data.meteors; });
+      }
+      wanted.rate = meteors ? meteors.rate : 0;
+    }
+    const aim = function(){
+      const list = [];
+      for(let o = 0; o < batch.length; o += 176){
+        let best = 0;
+        for(let k = 0; k < 32; ++k) if(batch[o + 17 + k * 5] > batch[o + 17 + best * 5]) best = k;
+        const far = batch[o + 16 + best * 5];
+        const p = [0, 1, 2].map(i => batch[o + 2 + i] + batch[o + 5 + i] * far);
+        list.push({o, when: batch[o] + batch[o + 1] * best / 31, magnitude: batch[o + 8], p, shower: batch[o + 9], up: p[1] / Math.hypot(...p)});
+      }
+      target = list.filter(m => m.up > 0.25 && m.when > 3 && (meteors.shower === undefined || m.shower === meteors.shower)).sort((a, b) => a.magnitude - b.magnitude)[meteors.pick];
+      jump = (askedAt + target.when + (meteors.late || 0)) * 1000 - (100000 + frames * 16);
+    };
     const step = async function(i){
       //A fixed clock, whatever time the page took to load.
-      const t = 100000 + i * 16;
+      const t = 100000 + i * 16 + (i > frames - 6 ? jump : 0);
       component.tick(t, 16);
-      if(s.track){
+      if(target){
+        const [x, y, z] = target.p;
+        camera.lookAt(camera.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(-z, y, -x)));
+      }
+      else if(s.track){
         const p = director.skyState[s.track].position;
         camera.lookAt(camera.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(-p.z, p.y, -p.x)));
       }
@@ -45,6 +75,11 @@ window.HARNESS = {
     renderer.render(sceneEl.object3D, camera);
     const timers = timing ? (isGPU ? this.timeGPU(renderer, director) : this.timeGL(renderer, director)) : null;
     for(let i = 1; i <= frames; ++i){
+      if(meteors && wanted && !target){
+        for(let k = 0; k < 25 && !batch; ++k) await new Promise(r => setTimeout(r, 20));
+        //None are asked for by day
+        if(batch) aim();
+      }
       await step(i);
       if(timers) timers.begin('scene');
       renderer.render(sceneEl.object3D, camera);
@@ -57,7 +92,7 @@ window.HARNESS = {
     }
     if(isGPU && renderer.backend.device) await renderer.backend.device.queue.onSubmittedWorkDone();
     const deg = v => +(Math.asin(v.y) * 180 / Math.PI).toFixed(2);
-    return {ready: Math.round(startup), sunAlt: deg(director.skyState.sun.position), moonAlt: deg(director.skyState.moon.position),
+    return {meteor: target ? {magnitude: target.magnitude, shower: target.shower, falling: director.renderers.meteorRenderer.falling().length} : undefined, ready: Math.round(startup), sunAlt: deg(director.skyState.sun.position), moonAlt: deg(director.skyState.moon.position),
       ms: timers ? timers.report() : undefined};
   },
   wrap: function(director, begin, end){

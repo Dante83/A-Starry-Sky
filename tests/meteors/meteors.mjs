@@ -28,10 +28,10 @@ let failed = 0;
 const check = function(ok, text){ if(!ok) ++failed; console.log((ok ? 'ok    ' : 'FAIL  ') + text); };
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
-//The way the engine turns a place on the star map into a direction: x south, y up, z west
+//A place on the star map as a direction: x north, y up, z west
 function toSky(ra, dec, lat, lst){
   const h = lst - ra * DEG, d = dec * DEG, f = lat * DEG;
-  return [Math.sin(f) * Math.cos(d) * Math.cos(h) - Math.cos(f) * Math.sin(d), Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(h), Math.cos(d) * Math.sin(h)];
+  return [Math.cos(f) * Math.sin(d) - Math.sin(f) * Math.cos(d) * Math.cos(h), Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(h), Math.cos(d) * Math.sin(h)];
 }
 //Table 5 of the IMO's 2027 calendar: J2000 solar longitude of the peak, radiant, ZHR, and a latitude to watch from
 const PEAKS = {0: [283.15, 230, 49, 80, 45], 1: [32.32, 271, 34, 18, 35], 2: [45.5, 338, -1, 50, -10], 3: [128, 307, -10, 5, 0], 4: [128, 340, -16, 25, -20],
@@ -95,6 +95,24 @@ for(const [id, peak] of Object.entries(PEAKS)){
   const seen = mean(inField) / hours / rate, due = peak.zhr * radiant[1];
   check(off < 1.0 && Math.abs(seen / due - 1) < 0.12, `${NAMES[id].padEnd(20)} radiant off ${off.toFixed(2)} deg, ${seen.toFixed(1)} an hour in view for ${due.toFixed(1)} due, share in view ${(mean(inField) / mine.length).toFixed(3)}, mean magnitude ${mean(mine.map(m => m.apparent)).toFixed(1)}`);
 }
+
+//The renderer's own code for where a direction falls among the stars, against the usual way from a
+//right ascension and declination to galactic coordinates. Its frame is (cos b cos A, -sin b, cos b sin A), A = 122.932 - l.
+const uniforms = fs.readFileSync(new URL('../../src/webgpu/uniforms.js', import.meta.url), 'utf8');
+const horizonToGalactic = new Function('THREE', uniforms.slice(uniforms.indexOf('const NGP_RA'), uniforms.indexOf('//Generic directions')).replace('export ', '') + 'return horizonToGalactic;')
+  ({Vector3: function(x, y, z){ return [x, y, z]; }});
+let worst = 0;
+for(const [id, peak] of Object.entries(PEAKS)){
+  const {lst} = batch(peak.place, peak.date);
+  const from = [0, 1, 2].map(i => -mean(pools[id].map(m => m.d[i]))), length = Math.hypot(...from);
+  const star = horizonToGalactic(...from.map(v => v / length), peak.place[0] * DEG, lst);
+  const ra = (peak.ra - 192.85948) * DEG, dec = peak.dec * DEG, ngp = 27.12825 * DEG;
+  const b = Math.asin(Math.sin(ngp) * Math.sin(dec) + Math.cos(ngp) * Math.cos(dec) * Math.cos(ra));
+  const A = Math.atan2(Math.cos(dec) * Math.sin(ra), Math.cos(ngp) * Math.sin(dec) - Math.sin(ngp) * Math.cos(dec) * Math.cos(ra));
+  const due = [Math.cos(b) * Math.cos(A), -Math.sin(b), Math.cos(b) * Math.sin(A)];
+  worst = Math.max(worst, Math.acos(Math.min(1, star[0] * due[0] + star[1] * due[1] + star[2] * due[2])) / DEG);
+}
+check(worst < 0.5, `every radiant sits on its own stars, as the renderer draws them, to ${worst.toFixed(2)} deg`);
 
 console.log('\nAgainst the meteors of Vojacek et al. 2015');
 const folder = new URL('../../src/python/meteor-mapper/data/', import.meta.url);

@@ -24,6 +24,19 @@ export const scenes = {
   cloudset:  {...texas, date: '2024-06-10 18:38:00', face: ['sun', 0, 15], clouds: {coverage: 40, type: 0.55}},
   overcast:  {...texas, date: '2024-06-10 14:00:00', look: [180, 25], clouds: {coverage: 75, type: 0.2, mid: 40}},
   storm:     {...texas, date: '2024-06-10 17:00:00', look: [60, 15], clouds: {coverage: 20, type: 1.0}},
+  //meteors: rate, seed, and which one to stop at when it is at its brightest: 0 is the brightest
+  //of that shower in the batch, 1 the next. late is seconds after that. The camera turns to it.
+  geminid:   {lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 0}, fov: 40},
+  geminids:  {lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 6}, fov: 80},
+  leonid:    {lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 100, shower: 10, pick: 0}, fov: 40},
+  leontrain: {lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 100, shower: 10, pick: 0, late: 1.6}, fov: 40},
+  meteorstorm:{lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 3000, shower: 10, pick: 5}, fov: 80},
+  perseid:   {lat: 45, lon: -105, utc: -6, date: '2023-08-13 02:00:00', meteors: {rate: 30, shower: 5, pick: 2}, fov: 40},
+  lyrid:     {lat: 35, lon: -105, utc: -7, date: '2023-04-23 03:00:00', meteors: {rate: 60, shower: 1, pick: 2}, fov: 40},
+  taurid:    {lat: 25, lon: -105, utc: -7, date: '2023-11-05 23:30:00', meteors: {rate: 100, shower: 8, pick: 1}, fov: 40},
+  meteorcloud:{lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 0}, fov: 60, clouds: {coverage: 45, type: 0.5}},
+  meteordusk:{lat: 45, lon: -105, utc: -6, date: '2023-08-12 18:42:00', meteors: {rate: 200, shower: 5, pick: 0}, fov: 60},
+  meteornoon:{lat: 45, lon: -105, utc: -6, date: '2023-08-13 13:00:00', meteors: {rate: 1000, pick: 0}, look: [0, 45]},
   moonclouds:{...texas, date: '2024-06-21 23:00:00', face: ['moon', 40, 30], clouds: {coverage: 35, type: 0.5}}
 };
 
