@@ -112,12 +112,15 @@ export class MoonRenderer {
 
     //This close to the sun the moon's square would cover the sun's.
     const blinkOutDistance = Math.SQRT2 * moonQuad.side;
+    let drawnOnce = false;
     this.tick = this.firstTick = function(){
       if(!skyDirector.assetManager.hasLoadedImages) return;
       const {sun, moon} = skyState;
       const shown = sun.position.distanceTo(moon.position) * RADIUS_OF_SKY >= blinkOutDistance;
       moonQuad.shown.value = shown ? 1.0 : 0.0;
-      if(!shown) return;
+      //Drawn once whatever it is, so that its shaders are ready when it comes back.
+      if(!shown && drawnOnce) return;
+      drawnOnce = true;
       moonQuad.place(moon.quadOffset, skyDirector.globalCameraPosition, -moon.parallacticAngle);
       sunInTangentSpace.value.copy(sun.quadOffset).applyMatrix3(moonQuad.toLocal.value).normalize();
       oneOverLunarDiameter.value = moon.oneOverNormalizedLunarDiameter;

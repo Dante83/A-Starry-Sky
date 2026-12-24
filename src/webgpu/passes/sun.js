@@ -13,6 +13,8 @@ const DEG_2_RAD = Math.PI / 180.0;
 const LIMB_1 = vec3(0.590, 0.468, 0.300), LIMB_2 = vec3(0.450, 0.671, 0.930), LIMB_3 = vec3(-0.020, -0.069, -0.115);
 const DISK_INTENSITY = 30.0;
 //The bloom goes from white hot to deep orange, mip by mip, as the sun nears the horizon
+//How far the sun or moon moves before the square is drawn again, in radians: a sixth of a texel.
+const REDRAW_AFTER = 3.5e-5;
 const FACTORS = [1.0, 0.55, 0.3, 0.16, 0.08];
 const WARM = [[1.0, 1.0, 1.0], [1.0, 0.92, 0.75], [1.0, 0.76, 0.48], [1.0, 0.58, 0.28], [1.0, 0.45, 0.15]].map(t => new THREE.Vector3(...t));
 
@@ -71,13 +73,23 @@ export class SunRenderer {
     }
     sunQuad.image.value = output.texture;
 
+    const drawn = {sun: new THREE.Vector3(), moon: new THREE.Vector3(), height: 0.0, once: false};
     this.tick = this.firstTick = function(){
       if(!skyDirector.assetManager.hasLoadedImages) return;
       sunQuad.place(skyState.sun.quadOffset, skyDirector.globalCameraPosition, 0.0);
       const fade = skyState.sun.horizonFade;
       //A sun this far down has no part of its square above the horizon, so nothing to draw.
       sunQuad.shown.value = fade > 0.0 ? 1.0 : 0.0;
-      if(fade <= 0.0) return;
+      //Drawn once whatever it is, so that sunrise does not have to wait for its shaders.
+      if(fade <= 0.0 && drawn.once) return;
+      //Under clouds it changes all the time. In a clear sky only as things move.
+      const {sun, moon} = skyState, height = skyDirector.globalCameraPosition.y;
+      if(drawn.once && !data.skyCloud.cloudsEnabled && drawn.sun.distanceTo(sun.position) < REDRAW_AFTER &&
+        drawn.moon.distanceTo(moon.position) < REDRAW_AFTER && Math.abs(drawn.height - height) < 1.0) return;
+      drawn.sun.copy(sun.position);
+      drawn.moon.copy(moon.position);
+      drawn.height = height;
+      drawn.once = true;
       moonRadius.value = skyState.moon.scale * baseRadiusOfTheMoon;
       if(data.skyCloud.cloudsEnabled) T.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap || T.cloudMap.value;
       const bloom = this.bloomPass;
