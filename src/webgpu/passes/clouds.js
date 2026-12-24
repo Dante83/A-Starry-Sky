@@ -79,9 +79,9 @@ export class CloudRenderer {
 
     const RESOLVE_SIZE = skyDirector.cloudMapSize, MARCH_SIZE = RESOLVE_SIZE / 2;
     //1 / side^2 of the texels on screen are marched each frame, 1 / offscreenSide^2 of the
-    //rest. Live; side 1 marches everything. After changing what the clouds are, or jumping
+    //rest. Live; side 1 marches everything, and 4 is cheaper but leaves specks on sunlit cloud. After changing what the clouds are, or jumping
     //the clock, call invalidateHistory.
-    this.amortize = {side: 4, offscreenSide: 8, marginDegrees: 15.0};
+    this.amortize = {side: 2, offscreenSide: 8, marginDegrees: 15.0};
     let reset = true;
     this.invalidateHistory = () => { reset = true; };
 

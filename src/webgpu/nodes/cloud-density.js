@@ -48,6 +48,9 @@ export const speciesValue = function(table, type){
 
 const CLOUD_SHAPE_TILE = 5000.0;
 const CLOUD_DETAIL_TILE = 200.0;
+//The detail repeats dozens of times across a cloud, and showed as rows of dots. The large noise
+//bends it by up to this many meters, so that no two repeats line up.
+const CLOUD_DETAIL_BEND = 250.0;
 const CLOUD_WEATHER_TILE = 60000.0;
 const CLOUD_COVERAGE_VARIATION = 0.6;
 const CLOUD_TYPE_VARIATION = 0.3;
@@ -319,7 +322,8 @@ export function createCloudDensity(U){
           const modifier = meanModifier(billowy).toVar();
           const detailWeight = smoothstep(CLOUD_DETAIL_FADE_START, CLOUD_DETAIL_FADE_END, distance).oneMinus().toVar();
           If(detailWeight.greaterThan(0.0), function(){
-            const detail = texture3D(U.cloudDetailNoise, w.noisePosition.div(deck.detailTile)).level(0).r.toVar();
+            const bend = texture3D(U.cloudBaseNoise, w.noisePosition.div(CLOUD_SHAPE_TILE)).level(0).gba.mul(CLOUD_DETAIL_BEND).toVar();
+            const detail = texture3D(U.cloudDetailNoise, w.noisePosition.add(bend).div(deck.detailTile)).level(0).r.toVar();
             modifier.assign(mix(modifier, mix(detail.pow(6.0), detail.oneMinus(), billowy), detailWeight));
           });
           result.assign(erodeDetail(density, modifier.mul(deck.detail())).mul(w.fade).mul(deck.scale()));
