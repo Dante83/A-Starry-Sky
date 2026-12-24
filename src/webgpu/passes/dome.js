@@ -26,7 +26,7 @@ export class AtmosphereRenderer {
       const through = S.transmittance(uv).toVar();
       const air = S.sunlitAir(direction, uv).add(S.moonlitAir(direction, uv)).toVar();
       const sky = air.add(S.airglow(through)).toVar();
-      sky.addAssign(S.galacticLight(direction, S.starExposure(air)).mul(through).mul(S.starDaylightFade()));
+      sky.addAssign(S.galacticLight(direction, S.starExposure(air)).mul(through));
       if(data.skyHalos.halosEnabled) sky.addAssign(S.halos(direction, uv, through));
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
       if(data.skyCloud.cloudsEnabled){

@@ -38,8 +38,17 @@ export function createSkyNodes(A, U, T){
     rayleigh.assign(mix(fade.mul(lookup(T.rayleigh, horizon)), rayleigh, A.earthsShadowRatio(shadow, C.oneOverRayleighScaleHeight)).min(rayleigh));
     return mie.mul(A.miePhase(cosTheta)).add(rayleigh.mul(A.rayleighPhase(cosTheta))).mul(intensity).mul(fade.mul(fade));
   });
-  const sunlitAir = (direction, uv) => inscattering(U.sunPosition, vec3(U.sunIntensity), U.sunHorizonFade, direction, uv);
-  const moonlitAir = (direction, uv) => inscattering(U.moonPosition, U.moonLightColor.mul(U.moonIntensity), U.moonHorizonFade, direction, uv);
+  //Only what can add to the sky is worked out. Each of these conditions is the same for the whole
+  //frame, and where it fails the term is exactly zero.
+  const when = function(condition, term){
+    const result = vec3(0.0).toVar();
+    If(condition, () => { result.assign(term()); });
+    return result;
+  };
+  const sunlitAir = (direction, uv) => when(U.sunHorizonFade.greaterThan(0.0),
+    () => inscattering(U.sunPosition, vec3(U.sunIntensity), U.sunHorizonFade, direction, uv));
+  const moonlitAir = (direction, uv) => when(U.moonHorizonFade.greaterThan(0.0),
+    () => inscattering(U.moonPosition, U.moonLightColor.mul(U.moonIntensity), U.moonHorizonFade, direction, uv));
   const airglow = through => SKY_BASELINE.mul(U.moonHorizonFade.mul(-0.5).add(1.0).mul(0.25)).mul(through);
 
   //How far a bright sky pushes the stars down, in magnitudes.
@@ -156,8 +165,9 @@ export function createSkyNodes(A, U, T){
     return sRGBToLinear(brightness.mul(emission).sqrt().mul(T.milkyWayIntensity).mul(vec3(0.5555555, 0.7777778, 1.0)).mul(dust).max(0.0));
   });
 
-  //All the light from beyond the air, before the air dims it.
-  const galacticLight = Fn(function([direction, exposure]){
+  //All the light from beyond the air, before the air dims it. None by day.
+  const galacticLight = (direction, exposure) => when(U.sunHorizonFade.lessThan(1.0), () => beyondTheAir(direction, exposure).mul(starDaylightFade()));
+  const beyondTheAir = Fn(function([direction, exposure]){
     const galactic = U.galactic.mul(direction).normalize().toVar();
     const band = T.milkyWayEmissionMap ? milkyWay(galactic, exposure).toVar() : vec3(0.0);
     const light = vec3(0.0).toVar();
@@ -202,5 +212,5 @@ export function createSkyNodes(A, U, T){
   const cloudMap = direction => select(direction.y.lessThan(-0.06), vec4(0.0), T.cloudMap.sample(mapUV(direction)).level(0));
   const aurora = direction => select(direction.y.lessThanEqual(0.0), vec3(0.0), T.auroraMap.sample(mapUV(direction)).level(0).rgb.mul(DARK_SKY_LUMINANCE));
 
-  return {tableUV, transmittance, sunlitAir, moonlitAir, airglow, starExposure, starDaylightFade, galacticLight, halos, cloudMap, aurora, mapUV};
+  return {tableUV, transmittance, sunlitAir, moonlitAir, airglow, starExposure, galacticLight, halos, cloudMap, aurora, mapUV};
 }

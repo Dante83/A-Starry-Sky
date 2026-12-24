@@ -82,7 +82,7 @@ export class MoonRenderer {
       const air = S.sunlitAir(direction, table).add(S.moonlitAir(direction, table)).toVar();
       const sky = air.add(S.airglow(through)).toVar();
       if(data.skyHalos.halosEnabled) sky.addAssign(S.halos(direction, table, through));
-      const stars = S.galacticLight(direction, S.starExposure(air)).mul(through).mul(S.starDaylightFade()).toVar();
+      const stars = S.galacticLight(direction, S.starExposure(air)).mul(through).toVar();
 
       const moon = vec3(0.0).toVar();
       If(direction.y.greaterThanEqual(0.0), function(){
