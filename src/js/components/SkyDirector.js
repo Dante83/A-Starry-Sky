@@ -1004,23 +1004,35 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
 
   if(self.renderer.isWebGPURenderer){
     //Nothing can be computed or uploaded until the device has been handed out.
+    const reportNoSky = function(message){
+      console.error(message);
+      window.dispatchEvent(new CustomEvent('starry-sky-webgpu-missing', {detail: message}));
+    };
     self.renderer.init().then(function(){
       if(!self.renderer.backend.isWebGPUBackend){
         //three quietly falls back to WebGL2, which has none of the compute this sky runs on.
-        const message = 'A-Starry-Sky: this browser gave no WebGPU device, so there is no sky. Reload to try again, or use the WebGL2 build.';
-        console.error(message);
-        window.dispatchEvent(new CustomEvent('starry-sky-webgpu-missing', {detail: message}));
+        reportNoSky('A-Starry-Sky: this browser gave no WebGPU device, so there is no sky. Reload to try again, or use the WebGL2 build.');
         return;
       }
-      //The device can be ready before the browser has fetched the renderers that use it.
       const start = function(){
         self.assetManager = new StarrySky.AssetManager(self);
       };
       if(StarrySky.webgpuLoaded){
         start();
+        return;
+      }
+      //One file that fails to download is enough to keep src/webgpu/index.js from ever running.
+      window.addEventListener('starry-sky-webgpu-loaded', start, {once: true});
+      const checkLoaded = function(){
+        if(!StarrySky.webgpuLoaded){
+          reportNoSky('A-Starry-Sky: the WebGPU renderers did not load, so there is no sky yet. Reload to try again.');
+        }
+      };
+      if(document.readyState === 'complete'){
+        checkLoaded();
       }
       else{
-        window.addEventListener('starry-sky-webgpu-loaded', start, {once: true});
+        window.addEventListener('load', checkLoaded, {once: true});
       }
     });
   }
