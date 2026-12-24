@@ -997,6 +997,13 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   if(self.renderer.isWebGPURenderer){
     //Nothing can be computed or uploaded until the device has been handed out.
     self.renderer.init().then(function(){
+      if(!self.renderer.backend.isWebGPUBackend){
+        //three quietly falls back to WebGL2, which has none of the compute this sky runs on.
+        const message = 'A-Starry-Sky: this browser gave no WebGPU device, so there is no sky. Reload to try again, or use the WebGL2 build.';
+        console.error(message);
+        window.dispatchEvent(new CustomEvent('starry-sky-webgpu-missing', {detail: message}));
+        return;
+      }
       self.assetManager = new StarrySky.AssetManager(self);
     });
   }

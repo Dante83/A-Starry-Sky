@@ -27,12 +27,13 @@ export const scenes = {
   moonclouds:{...texas, date: '2024-06-21 23:00:00', face: ['moon', 40, 30], clouds: {coverage: 35, type: 0.5}}
 };
 
-//The example page's skies too, as menu-<name>, with their clocks stopped.
+//The example page's skies too, as menu-<name>, with their clocks stopped and a fixed cloud seed.
 const menu = new Function(fs.readFileSync(new URL('../../examples/desert-webgpu-scenes.js', import.meta.url), 'utf8') + '; return SCENES;')();
 const menuLook = {eclipse: {track: 'sun'}, 'lunar-eclipse': {track: 'moon'}, 'moon-halo': {track: 'moon'}};
 Object.keys(menu).forEach(function(name){
   scenes['menu-' + name] = {...(menuLook[name] || (menu[name].group === 'Halos' ? {track: 'sun'} : {look: [200, 25]})),
-    inner: menu[name].inner.replace(/<sky-speed>.*?<\/sky-speed>/, '<sky-speed>0</sky-speed>')};
+    inner: menu[name].inner.replace(/<sky-speed>.*?<\/sky-speed>/, '<sky-speed>0</sky-speed>')
+      .replace(/<sky-clouds>/, '<sky-clouds><sky-cloud-start-seed>1234567</sky-cloud-start-seed>')};
 });
 
 const tag = (name, value) => value === undefined ? '' : `<${name}>${value}</${name}>`;

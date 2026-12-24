@@ -53,6 +53,7 @@
     </script>
     <style>
       #sky-menu { position: fixed; z-index: 9999; top: 12px; right: 12px; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.65); color: #fff; font: 13px/1.4 system-ui, sans-serif; }
+      #sky-missing { position: fixed; z-index: 9999; inset: auto 12px 12px; padding: 12px; border-radius: 8px; background: #600; color: #fff; font: 15px/1.4 system-ui, sans-serif; }
       #sky-menu select { max-width: 280px; padding: 5px 8px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fc8; font: inherit; }
       #sky-menu label { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
       #sky-menu input { flex: 1; min-width: 0; accent-color: #fc8; }
@@ -83,5 +84,6 @@
       <a-box color="white" position="0 2 -5" scale="0.5 0.5 0.5" shadow="cast: true; receive: true" animation="property: rotation; to: 0 360 0; dur: 10000; loop: true" animation__float="property: position; to: 0 2.5 -5; dur: 3000; dir: alternate; easing: easeInOutSine; loop: true"></a-box>
     </a-scene>
     <script>mountSkyMenu(sceneName);</script>
+    <script>window.addEventListener('starry-sky-webgpu-missing', function(e){ document.body.insertAdjacentHTML('beforeend', '<div id="sky-missing">' + e.detail + '</div>'); });</script>
   </body>
 </html>
