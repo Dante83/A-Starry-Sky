@@ -16,7 +16,11 @@ import {METERS_TO_KM} from './atmosphere-functions.js';
 const LAYERS = [[50000.0, 0.0], [81000.0, 11.0], [170000.0, -20.0]];
 const TUFT_DEPTH = 2.6, VEIL_DEPTH = 1.5;
 //Ice throws most light forward; the broad rest is what makes it white away from the sun.
-const FORWARD_G = 0.8, BROAD_G = 0.05, FORWARD_SHARE = 0.3, LIGHT_SCALE = 1.6;
+const SUN_FORWARD_G = 0.93, MOON_FORWARD_G = 0.8, BROAD_G = 0.05, FORWARD_SHARE = 0.3, LIGHT_SCALE = 1.6;
+//What the glow round the sun levels off towards. Without it a veil fills the whole range of the
+//screen, and the colours of the halos in it have nowhere to go. Streaks stay whiter, and so does
+//everything well away from the sun.
+const MOST_LIGHT = 0.8, STREAKS_HELD = 0.35;
 //Scattered forward, light is hardly lost: how much of the depth hides what is behind.
 const HIDING = 0.6;
 const MAX_SLANT = 12.0;
@@ -113,16 +117,19 @@ export function createCirrus(clouds){
       const lobe = (g, x) => float((1.0 - g * g) * 0.25 / Math.PI).div(x.mul(-2.0 * g).add(1.0 + g * g).pow(1.5));
       const scattered = depth.negate().exp().oneMinus().toVar();
       const light = vec3(0.0).toVar();
-      [[U.sunPosition, vec3(U.sunIntensity)], [U.moonPosition, U.moonLightColor.mul(U.moonIntensity)]].forEach(function([position, color]){
+      [[U.sunPosition, vec3(U.sunIntensity), SUN_FORWARD_G], [U.moonPosition, U.moonLightColor.mul(U.moonIntensity), MOON_FORWARD_G]].forEach(function([position, color, forward]){
         const cosine = up.dot(position).toVar();
         If(cosine.greaterThan(-0.08), function(){
           const x = direction.dot(position).toVar();
-          light.addAssign(color.mul(arriving(cosine)).mul(mix(lobe(BROAD_G, x), lobe(FORWARD_G, x), FORWARD_SHARE)));
+          light.addAssign(color.mul(arriving(cosine)).mul(mix(lobe(BROAD_G, x), lobe(forward, x), FORWARD_SHARE)));
         });
       });
       const here = A.radiusToY(U.cameraHeight.add(A.C.radiusOfEarth));
       const below = through(mu, here).div(through(up.dot(direction).max(0.0), y).max(1e-3)).min(1.0);
-      result.assign(vec4(light.mul(scattered).mul(below).mul(LIGHT_SCALE), depth.mul(-HIDING).exp().oneMinus()));
+      const shine = light.mul(scattered).mul(below).mul(LIGHT_SCALE).toVar();
+      const held = smoothstep(0.5, 0.85, direction.dot(U.sunPosition)).mul(mix(float(STREAKS_HELD), float(1.0), local.y));
+      shine.divAssign(shine.dot(vec3(0.2126, 0.7152, 0.0722)).div(MOST_LIGHT).mul(held).add(1.0));
+      result.assign(vec4(shine, depth.mul(-HIDING).exp().oneMinus()));
     });
     return result;
   })();

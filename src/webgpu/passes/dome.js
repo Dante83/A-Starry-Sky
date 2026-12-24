@@ -30,10 +30,10 @@ export class AtmosphereRenderer {
       const stars = S.galacticLight(direction, S.starExposure(air)).mul(through);
       sky.addAssign(ice ? stars.mul(ice.a.oneMinus()) : stars);
       if(ice) sky.assign(S.behindCirrus(sky, ice));
-      //Halos are light in that same ice, so they break up where it does.
+      //Halos are light in that same ice, so they break up where it does and brighten as it thickens.
       if(data.skyHalos.halosEnabled){
         const halos = S.halos(direction, uv, through);
-        sky.addAssign(ice ? halos.mul(ice.a.mul(1.4).add(0.2)) : halos);
+        sky.addAssign(ice ? halos.mul(ice.a.mul(8.0).add(0.2)) : halos);
       }
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
       if(data.skyCloud.cloudsEnabled){
