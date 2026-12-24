@@ -8,7 +8,6 @@ export const pending = {
   Renderers: {
     FogRenderer: nothing,
     CloudRenderer: nothing,
-    AuroraRenderer: nothing,
     WorldLightingRenderer: nothing,
     SunRenderer: function(skyDirector){
       nothing.call(this);
