@@ -6,9 +6,15 @@ import {AtmosphericLUTLibrary} from './passes/atmosphere-tables.js';
 import {AtmosphereRenderer} from './passes/dome.js';
 import {FogRenderer} from './passes/fog.js';
 import {MeteringSurveyRenderer} from './passes/metering.js';
+import {AuroraRenderer} from './passes/aurora.js';
 import {TextureArrayBuilder, StellarLUTLibrary} from './textures.js';
 import {pending} from './pending.js';
 
 StarrySky.TextureArrayBuilder = TextureArrayBuilder;
 Object.assign(StarrySky.LUTlibraries, {AtmosphericLUTLibrary, StellarLUTLibrary, CloudLUTLibrary: pending.CloudLUTLibrary});
-Object.assign(StarrySky.Renderers, pending.Renderers, {AtmosphereRenderer, FogRenderer, MeteringSurveyRenderer});
+Object.assign(StarrySky.Renderers, pending.Renderers, {
+  AtmosphereRenderer,
+  AuroraRenderer,
+  FogRenderer,
+  MeteringSurveyRenderer
+});

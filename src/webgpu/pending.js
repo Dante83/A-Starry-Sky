@@ -7,7 +7,6 @@ export const pending = {
   CloudLUTLibrary: function(){},
   Renderers: {
     CloudRenderer: nothing,
-    AuroraRenderer: nothing,
     WorldLightingRenderer: nothing,
     SunRenderer: function(skyDirector){
       nothing.call(this);
