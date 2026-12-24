@@ -3,12 +3,16 @@
 import * as THREE from 'three/webgpu';
 import {texture, texture3D, cubeTexture, uniform} from 'three/tsl';
 import {createSkyUniforms} from './uniforms.js';
+import {createBodyQuad} from './nodes/body-quad.js';
 
 const contexts = new WeakMap();
 
+//Placeholders. Never share one: three tells texture nodes apart by the texture they hold
+//when a shader is built, and two that hold the same one stay joined for good.
 const empty = function(value){
   const t = new THREE.DataTexture(new Uint8Array(value), 1, 1);
   t.colorSpace = THREE.NoColorSpace;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
   t.needsUpdate = true;
   return t;
 };
@@ -28,20 +32,23 @@ export function skyContext(skyDirector){
   const assets = skyDirector.assetManager, data = assets.data;
   const tables = skyDirector.atmosphereLUTLibrary;
   const images = assets.images;
-  const black = empty([0, 0, 0, 0]);
+  const black = () => empty([0, 0, 0, 0]);
 
   const T = {
     transmittance: tables.transmittance,
     mie: tables.mieScatteringSum,
     rayleigh: tables.rayleighScatteringSum,
-    blueNoise: texture(images.blueNoiseImages[0] || black),
+    blueNoise: texture(images.blueNoiseImages[0] || black()),
     starHashCubemap: cubeTexture(emptyCube()),
     starData: texture(emptyArray()),
-    starColorMap: texture(black)
+    starColorMap: texture(black()),
+    moonMaps: texture(emptyArray()),
+    eclipseShadowLUT: texture(black()),
+    solarEclipseMap: texture(black())
   };
   if(data.skyMilkyWay.milkyWayEnabled){
-    T.milkyWayEmissionMap = texture(black);
-    T.milkyWayAbsorptionMap = texture(black);
+    T.milkyWayEmissionMap = texture(black());
+    T.milkyWayAbsorptionMap = texture(black());
     T.milkyWayIntensity = uniform(data.skyMilkyWay.milkyWayIntensity);
   }
   if(data.skyHalos.halosEnabled){
@@ -55,12 +62,13 @@ export function skyContext(skyDirector){
     T.sunHaloGains = uniform(new THREE.Vector3());
     T.moonHaloGains = uniform(new THREE.Vector3());
   }
-  if(data.skyCloud.cloudsEnabled) T.cloudMap = texture(black);
-  if(data.skyAurora.auroraEnabled) T.auroraMap = texture(black);
+  if(data.skyCloud.cloudsEnabled) T.cloudMap = texture(black());
+  if(data.skyAurora.auroraEnabled) T.auroraMap = texture(black());
 
   //The textures AssetManager hands over as they load, under the names it knows them by.
   const assetUniforms = {};
-  ['starHashCubemap', 'starData', 'starColorMap', 'milkyWayEmissionMap', 'milkyWayAbsorptionMap', 'haloMaps'].forEach(function(name){
+  ['starHashCubemap', 'starData', 'starColorMap', 'milkyWayEmissionMap', 'milkyWayAbsorptionMap', 'haloMaps',
+    'moonMaps', 'eclipseShadowLUT', 'solarEclipseMap'].forEach(function(name){
     if(T[name]) assetUniforms[name] = T[name];
   });
   //For those that loaded before there was anything to hand them to.
@@ -71,10 +79,15 @@ export function skyContext(skyDirector){
     adopt('starData', skyDirector.stellarLUTLibrary && skyDirector.stellarLUTLibrary.starDataArray);
     adopt('milkyWayEmissionMap', images.milkyWayImages && images.milkyWayImages.milkyWayEmissionMap);
     adopt('milkyWayAbsorptionMap', images.milkyWayImages && images.milkyWayImages.milkyWayAbsorptionMap);
+    adopt('moonMaps', images.moonImages && images.moonImages.moonMaps);
+    adopt('eclipseShadowLUT', images.eclipseShadowLUTImage);
+    adopt('solarEclipseMap', images.solarEclipseImage);
     adopt('haloMaps', images.haloImages && images.haloImages.haloMaps);
   };
 
-  const context = {assetUniforms, adoptImages, skyDirector, data, images, A: tables.functions, U: createSkyUniforms(skyDirector), T};
+  const context = {assetUniforms, adoptImages, skyDirector, data, images, A: tables.functions, U: createSkyUniforms(skyDirector), T,
+    sunQuad: createBodyQuad(data.skyAtmosphericParameters.sunAngularDiameter, black()),
+    moonQuad: createBodyQuad(data.skyAtmosphericParameters.moonAngularDiameter, black())};
   contexts.set(skyDirector, context);
   return context;
 }

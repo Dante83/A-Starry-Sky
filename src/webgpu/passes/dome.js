@@ -4,6 +4,7 @@ import {Fn, float, vec3, vec4, ivec2, positionGeometry, positionWorld, screenCoo
 import {METERS_TO_KM, sRGBToLinear, linearTosRGB} from '../nodes/atmosphere-functions.js';
 import {createSkyNodes} from '../nodes/sky.js';
 import {skyToneMap} from '../nodes/tonemap.js';
+import {added, faded} from '../nodes/body-quad.js';
 import {skyContext} from '../context.js';
 
 //The GLSL reads its dither with the origin at the bottom left, WebGPU counts from the top.
@@ -12,7 +13,7 @@ export const blueNoiseAt = (map, offset) => map.load(ivec2(screenCoordinate.x, s
 export class AtmosphereRenderer {
   constructor(skyDirector){
     const context = skyContext(skyDirector);
-    const {A, U, T, data} = context;
+    const {A, U, T, data, sunQuad, moonQuad} = context;
     this.skyDirector = skyDirector;
     this.geometry = new THREE.IcosahedronGeometry(5000.0, 4);
     const S = createSkyNodes(A, U, T);
@@ -32,9 +33,11 @@ export class AtmosphereRenderer {
         const cloud = S.cloudMap(direction).toVar();
         sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb));
       }
-      const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0));
+      const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0)).clamp(0.0, 1.0).toVar();
+      sunQuad.composite(encoded, direction, true, added);
+      moonQuad.composite(encoded, direction, false, faded);
       //The renderer encodes to sRGB at the very end, so hand it the light that encodes to this.
-      return vec4(sRGBToLinear(encoded.clamp(0.0, 1.0)), 1.0);
+      return vec4(sRGBToLinear(encoded), 1.0);
     });
 
     const material = this.atmosphereMaterial = new THREE.MeshBasicNodeMaterial({side: THREE.BackSide, fog: false, toneMapped: false});
@@ -44,7 +47,7 @@ export class AtmosphereRenderer {
     this.skyMesh = new THREE.Mesh(this.geometry, material);
 
     const haloData = data.skyHalos;
-    let added = false;
+    let inScene = false;
     this.tick = function(t){
       U.update(t);
       this.skyMesh.position.copy(skyDirector.globalCameraPosition);
@@ -55,10 +58,10 @@ export class AtmosphereRenderer {
         T.sunHaloGains.value.fromArray(crystals.sun).multiplyScalar(scale * haloData.sunIntensity);
         T.moonHaloGains.value.fromArray(crystals.moon).multiplyScalar(scale * haloData.moonIntensity);
       }
-      if(data.skyCloud.cloudsEnabled) T.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap;
-      if(data.skyAurora.auroraEnabled) T.auroraMap.value = skyDirector.renderers.auroraRenderer.auroraMap;
-      if(!added && skyDirector.assetManager.hasLoadedImages){
-        added = true;
+      if(data.skyCloud.cloudsEnabled) T.cloudMap.value = skyDirector.renderers.cloudRenderer.cloudMap || T.cloudMap.value;
+      if(data.skyAurora.auroraEnabled) T.auroraMap.value = skyDirector.renderers.auroraRenderer.auroraMap || T.auroraMap.value;
+      if(!inScene && skyDirector.assetManager.hasLoadedImages){
+        inScene = true;
         context.adoptImages();
         skyDirector.scene.add(this.skyMesh);
       }
