@@ -12,6 +12,8 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   this.EVENT_INITIALIZATION_AUTOEXPOSURE_RESPONSE = 5;
   this.EVENT_UPDATE_AUTOEXPOSURE = 6;
   this.EVENT_RETURN_AUTOEXPOSURE = 7;
+  this.EVENT_REQUEST_METEORS = 8;
+  this.EVENT_RETURN_METEORS = 9;
   const RADIUS_OF_SKY = 5000.0;
   const BYTES_PER_32_BIT_FLOAT = 4;
   const NUMBER_OF_FLOATS = 27;
@@ -240,6 +242,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.renderers.sunRenderer = new StarrySky.Renderers.SunRenderer(self);
       self.renderers.moonRenderer = new StarrySky.Renderers.MoonRenderer(self);
       self.renderers.meteringSurveyRenderer = new StarrySky.Renderers.MeteringSurveyRenderer(self);
+      //Only the WebGPU build draws meteors.
+      if(StarrySky.Renderers.MeteorRenderer && self.assetManager.data.skyMeteors){
+        self.renderers.meteorRenderer = new StarrySky.Renderers.MeteorRenderer(self);
+      }
 
       //Now set up our auto-exposure system
       self.initializeAutoExposure();
@@ -967,6 +973,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.renderers.atmosphereRenderer.firstTick(time);
       self.renderers.sunRenderer.firstTick(time);
       self.renderers.moonRenderer.firstTick(time);
+      if(self.renderers.meteorRenderer){
+        self.renderers.meteorRenderer.tick(time);
+      }
 
       self.setupNextTick();
     }
@@ -998,6 +1007,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.renderers.atmosphereRenderer.tick(time);
       self.renderers.sunRenderer.tick(time);
       self.renderers.moonRenderer.tick(time);
+      if(self.renderers.meteorRenderer){
+        self.renderers.meteorRenderer.tick(time);
+      }
       self.renderers.fogRenderer.tick();
     }
   }

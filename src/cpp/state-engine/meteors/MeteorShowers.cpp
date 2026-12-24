@@ -149,7 +149,7 @@ int MeteorShowers::fill(double solarLongitude, double siderealTime, double secon
       }
       const double hourAngle = sidereal - ra;
       double radiant[3] = {
-        sinLatitude * cos(dec) * cos(hourAngle) - cosLatitude * sin(dec),
+        cosLatitude * sin(dec) - sinLatitude * cos(dec) * cos(hourAngle),
         sinLatitude * sin(dec) + cosLatitude * cos(dec) * cos(hourAngle),
         cos(dec) * sin(hourAngle)};
       const bool fromAnywhere = i == NUMBER_OF_SHOWERS + NUMBER_OF_SPORADICS - 1;

@@ -12,6 +12,7 @@ import {AuroraRenderer} from './passes/aurora.js';
 import {TextureArrayBuilder, StellarLUTLibrary} from './textures.js';
 import {SunRenderer} from './passes/sun.js';
 import {MoonRenderer} from './passes/moon.js';
+import {MeteorRenderer} from './passes/meteors.js';
 import {WorldLightingRenderer} from './passes/world-lighting.js';
 
 StarrySky.TextureArrayBuilder = TextureArrayBuilder;
@@ -21,6 +22,7 @@ Object.assign(StarrySky.Renderers, {
   AuroraRenderer,
   CloudRenderer,
   FogRenderer,
+  MeteorRenderer,
   MeteringSurveyRenderer,
   MoonRenderer,
   SunRenderer,

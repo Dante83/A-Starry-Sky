@@ -17,6 +17,11 @@ const EVENT_INITIALIZE_AUTOEXPOSURE = 4;
 const EVENT_INITIALIZATION_AUTOEXPOSURE_RESPONSE = 5;
 const EVENT_UPDATE_AUTOEXPOSURE = 6;
 const EVENT_RETURN_AUTOEXPOSURE = 7;
+const EVENT_REQUEST_METEORS = 8;
+const EVENT_RETURN_METEORS = 9;
+//One meteor's floats, as laid out in meteors/MeteorShowers.h
+const FLOATS_PER_METEOR = 176;
+const MAXIMUM_METEORS = 1024;
 const MINUTES_BETWEEN_SKY_STATE_UPDATES = 20.0;
 const SECONDS_BETWEEN_SKY_STATE_UPDATES = 20.0 * 60.0;
 var numberOfUpdates;
@@ -50,6 +55,11 @@ var updateSkyState = function(arrayReference){
       skyState.minute,
       skyState.second
     );
+
+    //Growing the heap replaces its buffer, and leaves views of the old one empty
+    if(skyState.astroValuesFloat32Array.buffer !== Module.HEAPF32.buffer){
+      skyState.astroValuesFloat32Array = new Float32Array(Module.HEAPF32.buffer, skyState.memoryPtr, NUMBER_OF_ASTRONOMICAL_FLOATS);
+    }
 
     //Copy the data from our starry sky web assembly heap to the transferable memory
     let updatedFloat32Array = new Float32Array(arrayReference);
@@ -134,6 +144,42 @@ function initializeSkyAstronomicalState(){
       transferableFinalStateBuffer: finalStateBuffer
     }, [initialStateBuffer, finalStateBuffer]);
   }
+}
+
+//The next stretch of meteors, from a moment given in seconds of sky time after the state the
+//sky is moving away from. Handing the final state over is what advances numberOfUpdates, and
+//messages keep their order, so that state is always the one before it.
+var meteorsPtr = null;
+function returnMeteors(postObject){
+  if(!wasmIsReady || !skyStateIsReady){
+    return;
+  }
+  if(meteorsPtr === null){
+    meteorsPtr = Module._malloc(MAXIMUM_METEORS * FLOATS_PER_METEOR * BYTES_PER_32_BIT_FLOAT);
+  }
+  const skySeconds = (numberOfUpdates - 1) * SECONDS_BETWEEN_SKY_STATE_UPDATES + postObject.secondsIntoState;
+  const date = new Date(skyState.initialDate.getTime() + (skySeconds + initialAstronomicalPostObject.utcOffset * 3600.0) * 1000.0);
+  const numberOfMeteors = Module._updateMeteors(
+    date.getFullYear(),
+    date.getMonth() + 1,
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+    date.getSeconds() + (date.getMilliseconds() * 0.001),
+    postObject.duration,
+    postObject.speed,
+    postObject.rate,
+    postObject.seed,
+    meteorsPtr,
+    MAXIMUM_METEORS
+  );
+  const start = meteorsPtr / BYTES_PER_32_BIT_FLOAT;
+  const meteors = Module.HEAPF32.slice(start, start + numberOfMeteors * FLOATS_PER_METEOR);
+  postMessage({
+    eventType: EVENT_RETURN_METEORS,
+    id: postObject.id,
+    meteors: meteors
+  }, [meteors.buffer]);
 }
 
 function initializeHemisphericalLighting(postObject){
@@ -283,6 +329,9 @@ onmessage = function(e){
     initialAstronomicalPostObject = postObject;
     initialSkyDateReceived = true;
     initializeSkyAstronomicalState();
+  }
+  else if(postObject.eventType === EVENT_REQUEST_METEORS){
+    returnMeteors(postObject);
   }
   else if(postObject.eventType === EVENT_INITIALIZE_AUTOEXPOSURE){
     initializeHemisphericalLighting(postObject);

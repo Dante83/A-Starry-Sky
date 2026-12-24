@@ -100,6 +100,7 @@ def main():
     'html_tags/SkyClouds.js',\
     'html_tags/SkyMilkyWay.js',\
     'html_tags/SkyHalos.js',\
+    'html_tags/SkyMeteors.js',\
     'lut_libraries/AtmosphericLUTLibrary.js',\
     'lut_libraries/StellarLUTLibrary.js',\
     'lut_libraries/CloudLUTLibrary.js',\

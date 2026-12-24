@@ -6,7 +6,8 @@
 //        brightest apparent magnitude, shower, speed (km/s), brightest absolute magnitude,
 //        height at its brightest (km), train strength (0 to 1), and two spare
 //track:  distance along the path (km), light (1 at absolute magnitude 0), linear r g b
-//Directions are in the sky's frame, x south, y up, z west, with the observer at the origin.
+//Directions are in the frame the stars are drawn in, x north, y up, z west, with the observer at
+//the origin.
 const int METEOR_HEADER_FLOATS = 16;
 const int METEOR_TRACK_POINTS = 32;
 const int METEOR_TRACK_FLOATS = 5;

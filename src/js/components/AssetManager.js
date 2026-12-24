@@ -37,6 +37,8 @@ StarrySky.AssetManager = function(skyDirector){
   tagLists.push(skyMilkyWayTags);
   const skyHalosTags = starrySkyComponent.el.getElementsByTagName('sky-halos');
   tagLists.push(skyHalosTags);
+  const skyMeteorsTags = starrySkyComponent.el.getElementsByTagName('sky-meteors');
+  tagLists.push(skyMeteorsTags);
   tagLists.forEach(function(tags){
     if(tags.length > 1){
       console.error(`The <a-starry-sky> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
@@ -763,6 +765,8 @@ StarrySky.AssetManager = function(skyDirector){
       self.data.skyMilkyWay = self.hasMilkyWayTag ? self.skyMilkyWayTag.data : defaultValues.skyMilkyWay;
       //A page that has not loaded SkyHalos.js has no halo defaults; it just gets no halos.
       self.data.skyHalos = self.hasHalosTag ? self.skyHalosTag.data : (defaultValues.skyHalos ?? {halosEnabled: false});
+      //Undefined on a page that has not loaded SkyMeteors.js, which then gets no meteors.
+      self.data.skyMeteors = self.hasMeteorsTag ? self.skyMeteorsTag.data : defaultValues.skyMeteors;
       self.data.skyAssetsData = self.hasSkyAssetsTag ? StarrySky.assetPaths : StarrySky.DefaultData.skyAssets;
       self.loadImageAssets(self.skyDirector.renderer);
       skyDirector.assetManagerInitialized = true;
@@ -852,6 +856,12 @@ StarrySky.AssetManager = function(skyDirector){
     this.skyHalosTag = skyHalosTags[0];
     this.hasHalosTag = true;
     activeTags.push(this.skyHalosTag);
+  }
+  if(skyMeteorsTags.length === 1){
+    this.skyDataSetsLength += 1;
+    this.skyMeteorsTag = skyMeteorsTags[0];
+    this.hasMeteorsTag = true;
+    activeTags.push(this.skyMeteorsTag);
   }
   for(let i = 0; i < activeTags.length; ++i){
     checkIfAllHTMLDataLoaded(activeTags[i]);
