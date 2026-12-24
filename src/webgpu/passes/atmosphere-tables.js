@@ -12,16 +12,16 @@ const TRANSMITTANCE_SIZE = 512;
 const WIDTH = 256, HEIGHT = 32, DEPTH = 32;
 const TAU = 2.0 * Math.PI;
 
-const configure = function(t){
+const configure = function(t, type = THREE.FloatType){
   t.format = THREE.RGBAFormat;
-  t.type = THREE.FloatType;
+  t.type = type;
   t.minFilter = t.magFilter = THREE.LinearFilter;
   t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
   t.colorSpace = THREE.NoColorSpace;
   t.generateMipmaps = false;
   return t;
 };
-const table3D = () => configure(new THREE.Storage3DTexture(WIDTH, HEIGHT, DEPTH));
+const table3D = type => configure(new THREE.Storage3DTexture(WIDTH, HEIGHT, DEPTH), type);
 
 export class AtmosphericLUTLibrary {
   constructor(data, renderer){
@@ -161,20 +161,22 @@ export class AtmosphericLUTLibrary {
       });
     })().compute(WIDTH * HEIGHT * DEPTH);
 
-    const pair = () => ({mie: table3D(), rayleigh: table3D()});
+    const pair = type => ({mie: table3D(type), rayleigh: table3D(type)});
     const terms = [pair(), pair()], sums = [pair(), pair()];
     renderer.compute(bakeTransmittance);
     const passes = [scatteringPass(null, terms[0]), sumPass(terms[0], null, sums[0])];
     //The GLSL bake runs one gathering order before its loop of numberOfScatteringOrders.
     const orders = parameters.numberOfScatteringOrders + 1;
+    //Baked in 32 bits, kept in 16: the sky looks these up for every pixel, and a GPU filters a
+    //32 bit volume several times slower.
+    const last = pair(THREE.HalfFloatType);
     for(let i = 0; i < orders; ++i){
       const from = i % 2, to = 1 - from;
-      passes.push(scatteringPass(terms[from], terms[to]), sumPass(terms[to], sums[from], sums[to]));
+      passes.push(scatteringPass(terms[from], terms[to]), sumPass(terms[to], sums[from], i === orders - 1 ? last : sums[to]));
     }
     passes.forEach(function(pass){
       renderer.compute(pass);
     });
-    const last = sums[orders % 2];
 
     this.transmittance = transmittance;
     this.mieScatteringSum = last.mie;
@@ -186,8 +188,7 @@ export class AtmosphericLUTLibrary {
       this.transferableTransmittanceFloat32Array = new Float32Array(this.transferrableTransmittanceBuffer);
       this.transmittanceFloat32ArrayCopy = this.transferableTransmittanceFloat32Array.slice();
       //Nothing else holds the intermediate tables once the GPU is done with them.
-      const spare = sums[1 - orders % 2];
-      [...terms, spare].forEach(t => { t.mie.dispose(); t.rayleigh.dispose(); });
+      [...terms, ...sums].forEach(t => { t.mie.dispose(); t.rayleigh.dispose(); });
       passes.concat(bakeTransmittance).forEach(pass => pass.dispose());
     });
   }
