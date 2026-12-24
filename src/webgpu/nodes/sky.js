@@ -216,5 +216,10 @@ export function createSkyNodes(A, U, T){
   const cloudMap = direction => select(direction.y.lessThan(-0.06), vec4(0.0), T.cloudMap.sample(mapUV(direction)).level(0));
   const aurora = direction => select(direction.y.lessThanEqual(0.0), vec3(0.0), T.auroraMap.sample(mapUV(direction)).level(0).rgb.mul(DARK_SKY_LUMINANCE));
 
-  return {tableUV, transmittance, inscattering, sunlitAir, moonlitAir, airglow, starExposure, galacticLight, halos, cloudMap, aurora, mapUV};
+  //The high clouds, behind the others. The light they scatter makes up for most of the sky they
+  //cover, but nothing makes up for a star.
+  const cirrus = direction => T.cirrus ? T.cirrus.at(A, U, T, direction).toVar() : null;
+  const behindCirrus = (sky, ice) => sky.mul(ice.a.mul(-0.3).add(1.0)).add(ice.rgb);
+
+  return {cirrus, behindCirrus, tableUV, transmittance, inscattering, sunlitAir, moonlitAir, airglow, starExposure, galacticLight, halos, cloudMap, aurora, mapUV};
 }

@@ -22,6 +22,9 @@ export const scenes = {
   aurora:    {lat: 69.6, lon: 18.9, utc: 1, date: '2024-12-11 23:00:00', look: [0, 45], aurora: 6},
   cumulus:   {...texas, date: '2024-06-10 16:00:00', look: [90, 18], clouds: {coverage: 40, type: 0.55}},
   cloudset:  {...texas, date: '2024-12-12 18:32:00', face: ['sun', 0, 15], clouds: {coverage: 40, type: 0.55}},
+  cirrus:    {...texas, date: '2024-10-10 15:30:00', look: [60, 30], clouds: {coverage: 0, type: 0.5, high: 60, highType: 0.1}},
+  veil:      {...texas, date: '2024-10-10 15:30:00', face: ['sun', 0, 35], halos: 0.8, clouds: {coverage: 0, type: 0.5, high: 95, highType: 0.9}},
+  cirrusset: {...texas, date: '2024-10-10 19:18:00', face: ['sun', 0, 20], clouds: {coverage: 0, type: 0.5, high: 70, highType: 0.1}},
   overcast:  {...texas, date: '2024-06-10 14:00:00', look: [180, 25], clouds: {coverage: 75, type: 0.2, mid: 40}},
   storm:     {...texas, date: '2024-06-10 17:00:00', look: [60, 15], clouds: {coverage: 20, type: 1.0}},
   //meteors: rate, seed, and which one to stop at when it is at its brightest: 0 is the brightest
@@ -64,6 +67,6 @@ export function skyMarkup(s){
     ${s.aurora ? `<sky-aurora>${tag('sky-aurora-activity', s.aurora)}</sky-aurora>` : ''}
     ${c ? `<sky-clouds>${tag('sky-cloud-coverage', c.coverage)}${tag('sky-cloud-type', c.type)}
       ${tag('sky-cloud-start-seed', 1234567)}${tag('sky-cloud-velocity-x', c.wind ?? 0)}${tag('sky-cloud-velocity-y', 0)}
-      ${tag('sky-mid-cloud-coverage', c.mid)}</sky-clouds>` : ''}
+      ${tag('sky-mid-cloud-coverage', c.mid)}${tag('sky-high-cloud-coverage', c.high)}${tag('sky-high-cloud-type', c.highType)}</sky-clouds>` : ''}
   </a-starry-sky>`;
 }

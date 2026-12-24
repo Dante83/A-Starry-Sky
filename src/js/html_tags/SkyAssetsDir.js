@@ -64,7 +64,8 @@ StarrySky.DefaultData.fileNames = {
   ],
   milkyWayEmissionMap: 'milky-way-emission-map.webp',
   milkyWayAbsorptionMap: 'milky-way-absorption-map.webp',
-  haloAtlas: 'halo-atlas.webp'
+  haloAtlas: 'halo-atlas.webp',
+  cirrusMap: 'cirrus-map.webp'
 };
 
 StarrySky.DefaultData.assetPaths = {
@@ -85,6 +86,7 @@ StarrySky.DefaultData.assetPaths = {
   milkyWayEmissionMap: './assets/milky_way/' + StarrySky.DefaultData.fileNames.milkyWayEmissionMap,
   milkyWayAbsorptionMap: './assets/milky_way/' + StarrySky.DefaultData.fileNames.milkyWayAbsorptionMap,
   haloAtlas: './assets/halos/' + StarrySky.DefaultData.fileNames.haloAtlas,
+  cirrusMap: './assets/cirrus/' + StarrySky.DefaultData.fileNames.cirrusMap,
 };
 
 //Clone the above, in the event that any paths are found to differ, we will
@@ -162,13 +164,14 @@ class SkyAssetsDir extends HTMLElement {
         'sky-aurora-maps': 'auroraMaps',
         'sky-milky-way-emission-map': 'milkyWayEmissionMap',
         'sky-milky-way-absorption-map': 'milkyWayAbsorptionMap',
-        'sky-halo-atlas': 'haloAtlas'
+        'sky-halo-atlas': 'haloAtlas',
+        'sky-cirrus-map': 'cirrusMap'
       };
 
       if(self.hasAttribute('texture-path') && self.getAttribute('texture-path').toLowerCase() !== 'false'){
         const singleTextureKeys = ['moonDiffuseMap', 'moonNormalMap', 'moonRoughnessMap',
         'moonApertureSizeMap', 'moonApertureOrientationMap', 'starColorMap', 'solarEclipseMap',
-        'eclipseShadowLUT', 'milkyWayEmissionMap', 'milkyWayAbsorptionMap', 'haloAtlas'];
+        'eclipseShadowLUT', 'milkyWayEmissionMap', 'milkyWayAbsorptionMap', 'haloAtlas', 'cirrusMap'];
         const multiTextureKeys = ['starHashCubemap', 'dimStarDataMaps', 'medStarDataMaps', 'brightStarDataMaps',
         'blueNoiseMaps', 'auroraMaps'];
 

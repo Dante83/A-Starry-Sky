@@ -41,6 +41,7 @@ export class SunRenderer {
       const direction = point.normalize().toVar();
       const through = S.transmittance(S.tableUV(direction, point.y.add(sunQuad.cameraPosition.y).mul(-METERS_TO_KM))).toVar();
       const corona = T.solarEclipseMap.sample(at.mul(1.9).sub(0.45)).r.toVar();
+      const ice = S.cirrus(direction);
       const result = vec4(0.0).toVar();
       If(direction.y.greaterThanEqual(0.0), function(){
         const r = at.mul(4.0).sub(1.5).clamp(0.0, 1.0).distance(vec2(0.5)).toVar();
@@ -58,6 +59,7 @@ export class SunRenderer {
           corona.mul(visibility.mul(visibility)).mul(0.2).mul(through.dot(vec3(0.2126, 0.7152, 0.0722)))).mul(uncovered));
         //Clouds hide the sun here; their own light is the dome's to draw
         if(data.skyCloud.cloudsEnabled) result.mulAssign(S.cloudMap(direction).a.oneMinus());
+        if(ice) result.mulAssign(ice.a.oneMinus());
       });
       return result;
     });

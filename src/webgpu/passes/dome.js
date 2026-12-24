@@ -26,8 +26,15 @@ export class AtmosphereRenderer {
       const through = S.transmittance(uv).toVar();
       const air = S.sunlitAir(direction, uv).add(S.moonlitAir(direction, uv)).toVar();
       const sky = air.add(S.airglow(through)).toVar();
-      sky.addAssign(S.galacticLight(direction, S.starExposure(air)).mul(through));
-      if(data.skyHalos.halosEnabled) sky.addAssign(S.halos(direction, uv, through));
+      const ice = S.cirrus(direction);
+      const stars = S.galacticLight(direction, S.starExposure(air)).mul(through);
+      sky.addAssign(ice ? stars.mul(ice.a.oneMinus()) : stars);
+      if(ice) sky.assign(S.behindCirrus(sky, ice));
+      //Halos are light in that same ice, so they break up where it does.
+      if(data.skyHalos.halosEnabled){
+        const halos = S.halos(direction, uv, through);
+        sky.addAssign(ice ? halos.mul(ice.a.mul(1.4).add(0.2)) : halos);
+      }
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
@@ -50,6 +57,7 @@ export class AtmosphereRenderer {
     let inScene = false;
     this.tick = function(t){
       U.update(t);
+      if(T.cirrus) T.cirrus.update(data.skyCloud, skyDirector.globalCameraPosition, t);
       this.skyMesh.position.copy(skyDirector.globalCameraPosition);
       T.blueNoise.value = skyDirector.assetManager.images.blueNoiseImages[skyDirector.randomBlueNoiseTexture] || T.blueNoise.value;
       if(haloData.halosEnabled){

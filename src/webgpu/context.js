@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {texture, texture3D, cubeTexture, uniform} from 'three/tsl';
 import {createSkyUniforms} from './uniforms.js';
+import {createCirrus} from './nodes/cirrus.js';
 import {createBodyQuad} from './nodes/body-quad.js';
 
 const contexts = new WeakMap();
@@ -62,7 +63,10 @@ export function skyContext(skyDirector){
     T.sunHaloGains = uniform(new THREE.Vector3());
     T.moonHaloGains = uniform(new THREE.Vector3());
   }
-  if(data.skyCloud.cloudsEnabled) T.cloudMap = texture(black());
+  if(data.skyCloud.cloudsEnabled){
+    T.cloudMap = texture(black());
+    T.cirrus = createCirrus(data.skyCloud);
+  }
   if(data.skyAurora.auroraEnabled) T.auroraMap = texture(black());
 
   //The textures AssetManager hands over as they load, under the names it knows them by.

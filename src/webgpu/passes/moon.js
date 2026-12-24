@@ -93,6 +93,8 @@ export class MoonRenderer {
       });
       sky.addAssign(mix(stars, moon, diffuse.a));
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
+      const ice = S.cirrus(direction);
+      if(ice) sky.assign(sky.mul(ice.a.oneMinus()).add(air.mul(ice.a.mul(0.7))).add(ice.rgb));
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
         sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb));

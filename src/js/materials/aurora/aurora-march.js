@@ -79,7 +79,7 @@ StarrySky.Materials.Aurora.auroraMarch = {
     'uniform sampler2D auroraFoldMap;',
     'uniform sampler2D auroraBrightnessMap;',
     'uniform sampler2D auroraRayMap;',
-    '//Where the curtains hang, in the sky frame (x south, y up, z west). Poleward is the',
+    '//Where the curtains hang, in the sky frame (x north, y up, z west). Poleward is the',
     "//horizontal direction towards the magnetic pole of the observer's hemisphere;",
     '//field lines lean that way as they descend, by the cotangent of the dip angle.',
     'uniform vec2 auroraPoleward;',
@@ -229,8 +229,8 @@ StarrySky.Materials.Aurora.auroraMarch = {
       'float numberOfSteps = numberOfAuroraRaymarchingSteps * AURORA_STEP_MULTIPLIER;',
 
       '//Magnetic east, a right angle clockwise from poleward seen from above. In (x, z)',
-      '//with x south and z west, north (-1, 0) turns to east (0, -1).',
-      'vec2 magneticEast = vec2(-auroraPoleward.y, auroraPoleward.x);',
+      '//with x north and z west, north (1, 0) turns to east (0, -1).',
+      'vec2 magneticEast = vec2(auroraPoleward.y, -auroraPoleward.x);',
 
       '//How far the footprint moves per km of ray, along the arc and across it. A',
       "//step's jump along the arc picks the mip of the curtain maps, so a long step",

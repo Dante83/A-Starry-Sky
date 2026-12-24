@@ -13,6 +13,8 @@ window.customElements.define('sky-cloud-cutoff-distance', class extends HTMLElem
 window.customElements.define('sky-mid-cloud-coverage', class extends HTMLElement{});
 window.customElements.define('sky-mid-cloud-type', class extends HTMLElement{});
 window.customElements.define('sky-mid-cloud-height', class extends HTMLElement{});
+window.customElements.define('sky-high-cloud-coverage', class extends HTMLElement{});
+window.customElements.define('sky-high-cloud-type', class extends HTMLElement{});
 window.customElements.define('sky-cloud-resolution', class extends HTMLElement{});
 window.customElements.define('sky-cloud-shadow-resolution', class extends HTMLElement{});
 
@@ -51,6 +53,12 @@ StarrySky.DefaultData.skyCloud = {
   midType: 0.0,
   //Its base, in meters above the observer. Mid level clouds live 2 to 7km up.
   midHeight: 4000.0,
+  //Ice clouds above both, off by default and WebGPU only: 0 tufts and streaks of cirrus .. 1
+  //the veil of cirrostratus. Their own wind, for it blows harder up there.
+  highCoverage: 0.0,
+  highType: 0.0,
+  highHeight: 9000.0,
+  highVelocity: new THREE.Vector2(60.0, 40.0),
   cloudsEnabled: false
 };
 
@@ -88,12 +96,14 @@ class SkyClouds extends HTMLElement {
       const midCoverageTags = self.getElementsByTagName('sky-mid-cloud-coverage');
       const midTypeTags = self.getElementsByTagName('sky-mid-cloud-type');
       const midHeightTags = self.getElementsByTagName('sky-mid-cloud-height');
+      const highCoverageTags = self.getElementsByTagName('sky-high-cloud-coverage');
+      const highTypeTags = self.getElementsByTagName('sky-high-cloud-type');
       const resolutionTags = self.getElementsByTagName('sky-cloud-resolution');
       const shadowResolutionTags = self.getElementsByTagName('sky-cloud-shadow-resolution');
 
       [cloudCoverageTags, cloudTypeTags, startHeightTags, endHeightTags, endHeightTags, fadeOutStartPercentTags,
       fadeInEndPercentTags, cloudVelocityXTags, cloudVelocityYTags, startSeedTags,
-      raymarchStepsTags, cutoffDistanceTags, midCoverageTags, midTypeTags, midHeightTags, resolutionTags, shadowResolutionTags].forEach(function(tags){
+      raymarchStepsTags, cutoffDistanceTags, midCoverageTags, midTypeTags, midHeightTags, highCoverageTags, highTypeTags, resolutionTags, shadowResolutionTags].forEach(function(tags){
         if(tags.length > 1){
           console.error(`The <sky-cloud-parameters> tag can only contain 1 tag of type <${tags[0].tagName}>. ${tags.length} found.`);
         }
@@ -111,6 +121,8 @@ class SkyClouds extends HTMLElement {
       dataRef.midCoverage = midCoverageTags.length > 0 ? parseFloat(midCoverageTags[0].innerHTML) : dataRef.midCoverage;
       dataRef.midType = midTypeTags.length > 0 ? parseFloat(midTypeTags[0].innerHTML) : dataRef.midType;
       dataRef.midHeight = midHeightTags.length > 0 ? parseFloat(midHeightTags[0].innerHTML) : dataRef.midHeight;
+      dataRef.highCoverage = highCoverageTags.length > 0 ? parseFloat(highCoverageTags[0].innerHTML) : dataRef.highCoverage * 100.0;
+      dataRef.highType = highTypeTags.length > 0 ? parseFloat(highTypeTags[0].innerHTML) : dataRef.highType;
       dataRef.resolution = resolutionTags.length > 0 ? parseFloat(resolutionTags[0].innerHTML) : dataRef.resolution;
       dataRef.shadowResolution = shadowResolutionTags.length > 0 ? parseFloat(shadowResolutionTags[0].innerHTML) : dataRef.shadowResolution;
 
@@ -132,6 +144,8 @@ class SkyClouds extends HTMLElement {
       dataRef.startSeed = clampAndWarn(dataRef.startSeed, 0, Number.MAX_SAFE_INTEGER, '<sky-cloud-start-seed>');
       dataRef.cutoffDistance = clampAndWarn(dataRef.cutoffDistance, 0.1, 9999999.9, '<sky-cloud-cutoff-distance>');
       dataRef.midCoverage = clampAndWarn(dataRef.midCoverage, 0.0, 100.0, '<sky-mid-cloud-coverage>') / 100.0;
+      dataRef.highCoverage = clampAndWarn(dataRef.highCoverage, 0.0, 100.0, '<sky-high-cloud-coverage>') / 100.0;
+      dataRef.highType = clampAndWarn(dataRef.highType, 0.0, 1.0, '<sky-high-cloud-type>');
       dataRef.midType = clampAndWarn(dataRef.midType, 0.0, 1.0, '<sky-mid-cloud-type>');
       dataRef.midHeight = clampAndWarn(dataRef.midHeight, 0.0, 100000.0, '<sky-mid-cloud-height>');
       dataRef.resolution = clampAndWarn(dataRef.resolution, 0.5, 3.0, '<sky-cloud-resolution>');
