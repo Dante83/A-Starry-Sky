@@ -2,6 +2,7 @@
 * Added **meteor showers** to the WebGPU build: thirteen showers and the strays of any night, at their true rates, with colours from measured meteor spectra. On by default; `<sky-meteor-rate>` turns them up, down or off. Try `examples/meteor-showers.html`.
 * Clouds can now change while the sky runs, in the WebGPU build: write cover, type, heights, wind or the new `density` to `assetManager.data.skyCloud` and the sky follows. Weather from the-cloud-factory uses this to roll fronts in.
 * Fixed pinholes in grey middle cloud in the WebGPU build, which let the bright sky behind twinkle through.
+* Still clouds no longer tremble at their edges in the WebGPU build.
 * Sundogs and halos keep their colour in cirrus in the WebGPU build. The ice's own glow used to wash them out.
 * Cloud edges near the sun no longer flicker in the WebGPU build: each new sample is blended with what that bit of cloud showed before.
 * Fronts in the WebGPU build: `data.skyCloud.ahead` lays weather out along the wind, so it comes over the horizon and crosses the sky. The format is described in `src/webgpu/nodes/cloud-density.js`.

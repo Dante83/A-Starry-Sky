@@ -21,6 +21,8 @@ const TAA_BLEND = 0.30;
 const HISTORY_MAX_GAP_MS = 1000.0;
 const TIME_SMOOTHING = 0.05;
 const HALTON_LENGTH = 16;
+//Of a whole texel of the march. All of it smooths edges no better, and still clouds tremble more.
+const JITTER = 0.5;
 const LIGHT_REACHES_CLOUDS_Y = -0.16;
 const SUN_OUTSHINES_MOON_Y = 0.0;
 const MID_SKY_SIZE = 32;
@@ -241,7 +243,7 @@ export class CloudRenderer {
       const everything = reset || !historyUsable || wanted <= 1;
       const side = everything ? 1 : wanted;
       reset = false;
-      const jitter = settings && settings.jitter === false ? 0 : 1;
+      const jitter = settings && settings.jitter === false ? 0.0 : JITTER;
       M.jitter.value.copy(jitterSequence[(frame + (wanted > 1 ? Math.floor(frame / cycleLength) : 0)) % HALTON_LENGTH]).multiplyScalar(jitter);
       M.frame.value = frame % 4096;
       M.side.value = side;

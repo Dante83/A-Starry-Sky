@@ -329,7 +329,7 @@ export function createCloudMarch(A, U, C, D, T, M){
 
 //How much of a new sample goes in. Taken whole, the thin bright rims of clouds near the sun
 //flickered: each frame's noise stood until its texel's next turn. Less is calmer, but lags.
-const SAMPLE_SHARE = 0.4;
+const SAMPLE_SHARE = 0.2;
 
 //Carries last frame's march along with the wind and the camera, and puts in the texels
 //marched this frame. L: {packed, packedDepth, history, historyDepth} texture nodes.
@@ -390,7 +390,9 @@ export const resolveAt = (texel, size, marchSize, L, M, C) => Fn(function(){
   const uv = vec2(texel).add(0.5).div(size).toVar();
   const p = uv.mul(2.0).sub(1.0).toVar();
   If(p.dot(p).lessThanEqual(1.0), function(){
-    const marchPosition = uv.mul(marchSize).sub(0.5).sub(M.jitter).toVar();
+    //Only a march made whole this frame is off by this frame's jitter. One merged from many frames has
+    //averaged theirs away, and taking it off again shook every edge in the sky.
+    const marchPosition = uv.mul(marchSize).sub(0.5).sub(select(M.side.greaterThan(1), vec2(0.0), M.jitter)).toVar();
     const centre = ivec2(marchPosition.add(0.5).floor()).clamp(ivec2(0), ivec2(marchSize - 1)).toVar();
     const current = vec4(0.0).toVar(), soft = vec4(0.0).toVar(), moment1 = vec4(0.0).toVar(), moment2 = vec4(0.0).toVar();
     const weight = float(0.0).toVar(), softWeight = float(0.0).toVar(), nearestWeight = float(-1.0).toVar();
@@ -414,6 +416,11 @@ export const resolveAt = (texel, size, marchSize, L, M, C) => Fn(function(){
       moment2.addAssign(encoded.mul(encoded));
     }
     current.divAssign(weight.max(1e-4));
+    //Merged texels sit still, so the sharp weights above would show them as squares.
+    If(M.side.greaterThan(1), function(){
+      current.assign(catmullRom(L.march, uv, float(marchSize)));
+      weight.assign(0.5);
+    });
     result.assign(soft.div(softWeight.max(1e-4)));
 
     const direction = mapDirection(uv).toVar();
