@@ -37,7 +37,16 @@ export const TextureArrayBuilder = {
         vec2(uv.x.add(i % columns).div(columns), float(1.0).sub(uv.y.add(Math.floor(i / columns)).div(rows)))).level(0));
     }
   },
-  finalize: (renderer, target) => target.texture
+  //three only refreshes the mips of a stored texture as it binds it to be sampled, and
+  //that left the moon maps' lower levels empty, so they are built here.
+  finalize: function(renderer, target){
+    const t = target.texture;
+    if(t.generateMipmaps){
+      t.mipmapsAutoUpdate = false;
+      renderer.backend.generateMipmaps(t);
+    }
+    return t;
+  }
 };
 
 //Each star value is a 32 bit integer spread over the four bytes of a texel.
