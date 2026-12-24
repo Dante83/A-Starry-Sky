@@ -6,7 +6,6 @@ const radius = degrees => degrees * Math.PI / 360.0;
 export const pending = {
   CloudLUTLibrary: function(){},
   Renderers: {
-    FogRenderer: nothing,
     CloudRenderer: nothing,
     AuroraRenderer: nothing,
     WorldLightingRenderer: nothing,

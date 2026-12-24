@@ -4,10 +4,11 @@
 //are the same code as the WebGL2 build.
 import {AtmosphericLUTLibrary} from './passes/atmosphere-tables.js';
 import {AtmosphereRenderer} from './passes/dome.js';
+import {FogRenderer} from './passes/fog.js';
 import {MeteringSurveyRenderer} from './passes/metering.js';
 import {TextureArrayBuilder, StellarLUTLibrary} from './textures.js';
 import {pending} from './pending.js';
 
 StarrySky.TextureArrayBuilder = TextureArrayBuilder;
 Object.assign(StarrySky.LUTlibraries, {AtmosphericLUTLibrary, StellarLUTLibrary, CloudLUTLibrary: pending.CloudLUTLibrary});
-Object.assign(StarrySky.Renderers, pending.Renderers, {AtmosphereRenderer, MeteringSurveyRenderer});
+Object.assign(StarrySky.Renderers, pending.Renderers, {AtmosphereRenderer, FogRenderer, MeteringSurveyRenderer});
