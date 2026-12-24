@@ -6,7 +6,7 @@ A-Starry-Sky คือ sky dome สำหรับ [A-Frame Web Framework](https
 
 > **คำเตือน: ต้องใช้ GPU ที่มีประสิทธิภาพสูง — อย่าเปิดบนโทรศัพท์มือถือ**
 
-**ข้อกำหนดของ GPU:** เบราว์เซอร์ของคุณต้องรายงานค่า texture unit อย่างน้อย 32 หน่วย (`MAX_TEXTURE_IMAGE_UNITS`) WebGL2 รับประกันไว้เพียง 16 และบนอุปกรณ์ที่มี 16 หน่วย บางส่วนของฉากจะไม่ถูกวาด คุณตรวจสอบได้ที่ [webglreport.com](https://webglreport.com/?v=2) ภายใต้หัวข้อ "Max Texture Image Units"
+**ข้อกำหนดของ GPU:** เบราว์เซอร์ที่รองรับ WebGL2 และมี texture unit 16 หน่วย (`MAX_TEXTURE_IMAGE_UNITS`) ซึ่งเป็นค่าต่ำสุดที่ WebGL2 รับประกัน เชเดอร์ของท้องฟ้าเองใช้ไม่เกิน 13 หน่วย คุณตรวจสอบได้ที่ [webglreport.com](https://webglreport.com/?v=2) ภายใต้หัวข้อ "Max Texture Image Units"
 
 **[Live Demo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — ท้องฟ้าแบบเรียลไทม์ตามวันที่ปัจจุบันเหนือทะเลทราย
 

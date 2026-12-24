@@ -6,7 +6,7 @@ A-Starry-Sky は [A-Frame Web Framework](https://aframe.io/) 用のスカイド�
 
 > **警告: 高性能な GPU が必要です — モバイルフォンでは開かないでください。**
 
-**GPU 要件:** ブラウザが少なくとも 32 のテクスチャユニット (`MAX_TEXTURE_IMAGE_UNITS`) を報告する必要があります。WebGL2 が保証するのは 16 のみで、16 ユニットのデバイスではシーンの一部が描画されません。[webglreport.com](https://webglreport.com/?v=2) の "Max Texture Image Units" で確認できます。
+**GPU 要件:** WebGL2 と 16 のテクスチャユニット (`MAX_TEXTURE_IMAGE_UNITS`) を備えたブラウザ。これは WebGL2 が保証する最小数です。空のシェーダー自体が使うのは最大 13 です。[webglreport.com](https://webglreport.com/?v=2) の "Max Texture Image Units" で確認できます。
 
 **[ライブデモ](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — 砂漠の上に広がる、今日の日付のリアルタイムの空。
 

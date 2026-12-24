@@ -6,7 +6,7 @@ A-Starry-Sky to kopuła nieba dla [A-Frame Web Framework](https://aframe.io/). M
 
 > **Uwaga: wymaga mocnego GPU — nie otwierać na telefonie komórkowym.**
 
-**Wymagania GPU:** przeglądarka musi zgłaszać co najmniej 32 jednostki tekstur (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 gwarantuje tylko 16, a na urządzeniu z 16 jednostkami część sceny się nie wyrenderuje. Swoją wartość można sprawdzić na [webglreport.com](https://webglreport.com/?v=2) w sekcji "Max Texture Image Units".
+**Wymagania GPU:** przeglądarka z WebGL2 i 16 jednostkami tekstur (`MAX_TEXTURE_IMAGE_UNITS`), czyli minimum gwarantowanym przez WebGL2. Same shadery nieba używają najwyżej 13. Swoją wartość można sprawdzić na [webglreport.com](https://webglreport.com/?v=2) w sekcji "Max Texture Image Units".
 
 **[Demo na żywo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Niebo w czasie rzeczywistym z dzisiejszą datą nad pustynią.
 

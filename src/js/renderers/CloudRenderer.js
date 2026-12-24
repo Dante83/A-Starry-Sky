@@ -328,6 +328,9 @@ StarrySky.Renderers.CloudRenderer = function(skyDirector){
     moon: createMarchMaterial({CLOUD_MOON_LIGHT: ''}),
     both: createMarchMaterial({CLOUD_SUN_LIGHT: '', CLOUD_MOON_LIGHT: ''})
   };
+  //The amortized march's merge: a program of its own, so its four maps and the march's
+  //eleven never have to fit in one program's texture units together.
+  const mergeMaterial = createMarchMaterial({CLOUD_AMORTIZE_MERGE: ''});
   let marchMaterial = marchMaterials.both;
   //A light reaches the clouds while its height plus the horizon dip of the highest deck
   //is above -0.1 (sunCloudFade and moonCloudFade in cloud-march.glsl); the dip is under 0.06 even for a
@@ -856,16 +859,15 @@ StarrySky.Renderers.CloudRenderer = function(skyDirector){
     marchUniforms.cloudCheckerboardParity.value = parity;
     if(amortizePacked){
       //The march proper, one texel per block into the packed target; then the merge,
-      //the same material in its cheap mode, writes the whole persistent map.
+      //a small program of its own, writes the whole persistent map.
       const packed = getPackedTarget(amortize.side);
       renderer.setRenderTarget(packed);
       renderer.render(scene, camera);
       marchUniforms.cloudAmortizePacked.value = packed.textures[0];
       marchUniforms.cloudAmortizePackedDepth.value = packed.textures[1];
-      marchUniforms.cloudAmortizeMerge.value = true;
+      quad.material = mergeMaterial;
       renderer.setRenderTarget(marchMap);
       renderer.render(scene, camera);
-      marchUniforms.cloudAmortizeMerge.value = false;
       marchUniforms.cloudAmortizePacked.value = null;
       marchUniforms.cloudAmortizePackedDepth.value = null;
     }
@@ -930,11 +932,13 @@ StarrySky.Renderers.CloudRenderer = function(skyDirector){
     renderer.xr.enabled = false;
     renderer.shadowMap.autoUpdate = false;
     marchUniforms.cloudAmbientPass.value = true;
-    [marchMaterials.sun, marchMaterials.moon, marchMaterials.both].forEach(function(material){
+    marchUniforms.cloudAmortizeSide.value = 1;   //the merge divides by it
+    [marchMaterials.sun, marchMaterials.moon, marchMaterials.both, mergeMaterial].forEach(function(material){
       quad.material = material;
       renderer.setRenderTarget(ambientTarget);
       renderer.render(scene, camera);
     });
+    marchUniforms.cloudAmortizeSide.value = 0;
     marchUniforms.cloudAmbientPass.value = false;
     renderer.xr.enabled = currentXrEnabled;
     renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;

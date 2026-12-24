@@ -6,7 +6,7 @@ A-Starry-Sky est un dôme céleste pour le [framework Web A-Frame](https://afram
 
 > **Attention : nécessite un GPU puissant — ne pas ouvrir sur un téléphone mobile.**
 
-**Configuration GPU requise :** votre navigateur doit signaler au moins 32 unités de texture (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 n'en garantit que 16, et sur un appareil à 16 unités, certaines parties de la scène ne s'afficheront pas. Vous pouvez vérifier la vôtre sur [webglreport.com](https://webglreport.com/?v=2), sous « Max Texture Image Units ».
+**Configuration GPU requise :** un navigateur avec WebGL2 et 16 unités de texture (`MAX_TEXTURE_IMAGE_UNITS`), le minimum garanti par WebGL2. Les shaders du ciel en utilisent au plus 13. Vous pouvez vérifier la vôtre sur [webglreport.com](https://webglreport.com/?v=2), sous « Max Texture Image Units ».
 
 **[Démo en direct](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Le ciel en temps réel à la date du jour, au-dessus du désert.
 

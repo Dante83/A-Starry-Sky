@@ -6,7 +6,7 @@ A-Starry-Sky, [A-Frame Web Framework](https://aframe.io/) के लिए ए�
 
 > **चेतावनी: इसके लिए शक्तिशाली GPU चाहिए — इसे मोबाइल फ़ोन पर न खोलें।**
 
-**GPU आवश्यकता:** आपके ब्राउज़र को कम से कम 32 टेक्सचर यूनिट (`MAX_TEXTURE_IMAGE_UNITS`) रिपोर्ट करनी चाहिए। WebGL2 केवल 16 की गारंटी देता है, और 16-यूनिट वाले डिवाइस पर दृश्य के कुछ हिस्से नहीं बनेंगे। आप अपना मान [webglreport.com](https://webglreport.com/?v=2) पर "Max Texture Image Units" के अंतर्गत देख सकते हैं।
+**GPU आवश्यकता:** WebGL2 और 16 टेक्सचर यूनिट (`MAX_TEXTURE_IMAGE_UNITS`) वाला ब्राउज़र, जो WebGL2 की न्यूनतम गारंटी है। आकाश के अपने शेडर अधिकतम 13 का उपयोग करते हैं। आप अपना मान [webglreport.com](https://webglreport.com/?v=2) पर "Max Texture Image Units" के अंतर्गत देख सकते हैं।
 
 **[लाइव डेमो](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — रेगिस्तान के ऊपर आज की तारीख़ का रीयल-टाइम आकाश।
 

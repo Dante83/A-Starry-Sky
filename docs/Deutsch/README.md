@@ -6,7 +6,7 @@ A-Starry-Sky ist eine Himmelskuppel für das [A-Frame Web Framework](https://afr
 
 > **Warnung: benötigt eine leistungsstarke GPU — nicht auf einem Mobiltelefon öffnen.**
 
-**GPU-Anforderung:** Dein Browser muss mindestens 32 Textureinheiten melden (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 garantiert nur 16, und auf einem Gerät mit 16 Einheiten werden Teile der Szene nicht gezeichnet. Deinen Wert kannst du auf [webglreport.com](https://webglreport.com/?v=2) unter "Max Texture Image Units" überprüfen.
+**GPU-Anforderung:** ein Browser mit WebGL2 und 16 Textureinheiten (`MAX_TEXTURE_IMAGE_UNITS`), dem von WebGL2 garantierten Minimum. Die Shader des Himmels selbst nutzen höchstens 13. Deinen Wert kannst du auf [webglreport.com](https://webglreport.com/?v=2) unter "Max Texture Image Units" überprüfen.
 
 **[Live-Demo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Echtzeit-Himmel zum heutigen Datum über der Wüste.
 

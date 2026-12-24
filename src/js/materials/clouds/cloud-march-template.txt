@@ -42,7 +42,6 @@ StarrySky.Materials.Clouds.cloudMarch = {
       cloudAmortizeOffscreenSide: {value: 0},
       cloudAmortizeFrame: {value: 0},
       cloudAmortizeOffset: {value: [0, 0]},
-      cloudAmortizeMerge: {value: false},
       cloudAmortizePacked: {value: null},
       cloudAmortizePackedDepth: {value: null},
       cloudAmortizeHistory: {value: null},

@@ -42,7 +42,6 @@ StarrySky.Materials.Clouds.cloudMarch = {
       cloudAmortizeOffscreenSide: {value: 0},
       cloudAmortizeFrame: {value: 0},
       cloudAmortizeOffset: {value: [0, 0]},
-      cloudAmortizeMerge: {value: false},
       cloudAmortizePacked: {value: null},
       cloudAmortizePackedDepth: {value: null},
       cloudAmortizeHistory: {value: null},
@@ -130,8 +129,8 @@ StarrySky.Materials.Clouds.cloudMarch = {
     '//IN TWO PASSES, AND THAT IS NOT OPTIONAL. Marching one texel in sixteen in place leaves',
     '//nearly every warp holding one marching fragment, so nearly every warp pays for the whole',
     '//march: measured at 4K, 1/16 of the rays cost 84% of the time. So the march draws into a',
-    '//PACKED target, one fragment per block, every fragment working; then the merge pass (same',
-    '//material, cloudAmortizeMerge) writes the full map, taking the packed sample where this',
+    '//PACKED target, one fragment per block, every fragment working; then the merge pass (this',
+    '//file built with CLOUD_AMORTIZE_MERGE) writes the full map, taking the packed sample where this',
     '//frame marched and the carried history everywhere else. Off screen blocks skip whole',
     '//cycles in coarse tiles, so the skipping is coherent across a warp too. Every texel is marched again within side^2 frames,',
     '//which bounds how stale it can get. Directions off screen -- needed only by reflections,',
@@ -142,7 +141,10 @@ StarrySky.Materials.Clouds.cloudMarch = {
     'uniform int cloudAmortizeOffscreenSide;',
     'uniform int cloudAmortizeFrame;',
     "uniform ivec2 cloudAmortizeOffset;        //This frame's texel within each block (the Bayer position of frame % side^2)",
-    'uniform bool cloudAmortizeMerge;          //The merge pass, see main()',
+    '//The merge is its own program rather than a uniform branch so that its four maps do not',
+    '//count against the march, which has eleven of its own. WebGL2 only guarantees sixteen',
+    '//texture units, and sixteen is all that Chrome on Windows (Direct3D 11) ever offers.',
+    '#ifdef CLOUD_AMORTIZE_MERGE',
     "uniform sampler2D cloudAmortizePacked;    //This frame's packed march, one texel per block",
     'uniform sampler2D cloudAmortizePackedDepth;',
     "uniform sampler2D cloudAmortizeHistory;      //Last frame's march map",
@@ -151,6 +153,7 @@ StarrySky.Materials.Clouds.cloudMarch = {
     'uniform float cloudAmortizeHeight;        //Middle of the low deck, meters above the observer',
     'uniform float cloudAmortizeMidHeight;     //Middle of the mid deck',
     'uniform float cloudAmortizeMidSplit;      //Cloud above this moves with the mid deck',
+    '#endif',
     'uniform vec3 cloudViewForward;            //Camera forward, sky frame',
     'uniform float cloudViewCosHalfAngle;      //cos of the half angle of the cone counted as on screen',
 
@@ -800,6 +803,7 @@ StarrySky.Materials.Clouds.cloudMarch = {
       'return vec3(2.0 * p.x, 1.0 - pSquared, 2.0 * p.y) / (1.0 + pSquared);',
     '}',
 
+    '#ifdef CLOUD_AMORTIZE_MERGE',
     '//Catmull-Rom in nine bilinear taps (Jimenez, Filmic SMAA), as the resolve fetches its',
     '//history. A carried texel is resampled at a fractional offset every frame until it is',
     '//marched again, up to side^2 frames later; bilinear softened it on each of those, and',
@@ -873,7 +877,12 @@ StarrySky.Materials.Clouds.cloudMarch = {
       'cloudDepthOutput = packedDepth;',
     '}',
 
+    '#endif',
+
     'void main(){',
+      '#ifdef CLOUD_AMORTIZE_MERGE',
+      'cloudAmortizeMergeTexel();',
+      '#else',
       'if(cloudAmbientPass){',
         'gl_FragColor = vec4(cloudMeanSkyRadiance(int(gl_FragCoord.x)), 1.0);',
         'cloudDepthOutput = vec4(0.0);',
@@ -883,11 +892,6 @@ StarrySky.Materials.Clouds.cloudMarch = {
       "//Direction for this texel, nudged by this frame's sub texel jitter so that the",
       "//resolve pass accumulates genuinely new sample positions over time. The mid deck's",
       '//own little map is not resolved, so it goes without.',
-      'if(cloudAmortizeMerge){',
-        'cloudAmortizeMergeTexel();',
-        'return;',
-      '}',
-
       'cloudMarchTexel = ivec2(gl_FragCoord.xy);',
       'vec2 uv = vUv;',
       'if(cloudAmortizeSide > 0 && !cloudMidSkyPass){',
@@ -985,8 +989,8 @@ StarrySky.Materials.Clouds.cloudMarch = {
       '//it goes out as it is. Multiplying by a again, as this used to, squared the',
       '//opacity of every translucent edge: thin cloud came out dark and eaten away.',
       'gl_FragColor = cloud;',
+      '#endif',
     '}',
-
     ];
 
     let updatedLines = [];

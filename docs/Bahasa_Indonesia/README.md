@@ -6,7 +6,7 @@ A-Starry-Sky adalah kubah langit untuk [A-Frame Web Framework](https://aframe.io
 
 > **Peringatan: membutuhkan GPU yang kuat — jangan dibuka di ponsel.**
 
-**Kebutuhan GPU:** browser Anda harus melaporkan setidaknya 32 texture unit (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 hanya menjamin 16, dan pada perangkat dengan 16 unit sebagian adegan tidak akan tergambar. Anda dapat memeriksanya di [webglreport.com](https://webglreport.com/?v=2) pada bagian "Max Texture Image Units".
+**Kebutuhan GPU:** browser dengan WebGL2 dan 16 texture unit (`MAX_TEXTURE_IMAGE_UNITS`), yaitu jumlah minimum yang dijamin WebGL2. Shader langit sendiri memakai paling banyak 13. Anda dapat memeriksanya di [webglreport.com](https://webglreport.com/?v=2) pada bagian "Max Texture Image Units".
 
 **[Demo Langsung](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Langit waktu nyata untuk tanggal hari ini di atas gurun.
 

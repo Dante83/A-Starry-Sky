@@ -6,7 +6,7 @@ A-Starry-Sky는 [A-Frame Web Framework](https://aframe.io/)용 하늘 돔입니�
 
 > **경고: 고성능 GPU가 필요합니다 — 모바일 휴대폰에서는 열지 마세요.**
 
-**GPU 요구 사항:** 브라우저가 최소 32개의 텍스처 유닛(`MAX_TEXTURE_IMAGE_UNITS`)을 보고해야 합니다. WebGL2는 16개만 보장하며, 16개 유닛 기기에서는 장면의 일부가 그려지지 않습니다. 자신의 기기는 [webglreport.com](https://webglreport.com/?v=2)에서 "Max Texture Image Units" 항목을 보고 확인할 수 있습니다.
+**GPU 요구 사항:** WebGL2와 16개의 텍스처 유닛(`MAX_TEXTURE_IMAGE_UNITS`)을 지원하는 브라우저. 이는 WebGL2가 보장하는 최솟값입니다. 하늘 자체의 셰이더는 최대 13개를 사용합니다. 자신의 기기는 [webglreport.com](https://webglreport.com/?v=2)에서 "Max Texture Image Units" 항목을 보고 확인할 수 있습니다.
 
 **[라이브 데모](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — 사막 위에 펼쳐지는 오늘 날짜의 실시간 하늘.
 

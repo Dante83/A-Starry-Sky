@@ -6,7 +6,7 @@ A-Starry-Sky হলো [A-Frame Web Framework](https://aframe.io/)-এর জন
 
 > **সতর্কতা: একটি শক্তিশালী GPU দরকার — মোবাইল ফোনে খুলবেন না।**
 
-**GPU-র প্রয়োজনীয়তা:** আপনার ব্রাউজারকে অন্তত 32টি টেক্সচার ইউনিট (`MAX_TEXTURE_IMAGE_UNITS`) রিপোর্ট করতে হবে। WebGL2 শুধু 16টির গ্যারান্টি দেয়, আর 16-ইউনিটের ডিভাইসে দৃশ্যের কিছু অংশ আঁকা যাবে না। আপনার ডিভাইস কতটি দেখতে পারেন [webglreport.com](https://webglreport.com/?v=2)-এ "Max Texture Image Units"-এর অধীনে।
+**GPU-র প্রয়োজনীয়তা:** WebGL2 এবং 16টি টেক্সচার ইউনিট (`MAX_TEXTURE_IMAGE_UNITS`) সহ একটি ব্রাউজার, যা WebGL2-এর নিশ্চিত করা সর্বনিম্ন সংখ্যা। আকাশের নিজস্ব শেডারগুলো সর্বোচ্চ 13টি ব্যবহার করে। আপনার ডিভাইস কতটি দেখতে পারেন [webglreport.com](https://webglreport.com/?v=2)-এ "Max Texture Image Units"-এর অধীনে।
 
 **[Live Demo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — মরুভূমির ওপরে আজকের তারিখের রিয়েল-টাইম আকাশ।
 

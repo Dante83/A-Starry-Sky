@@ -6,7 +6,7 @@ A-Starry-Sky là một vòm trời cho [A-Frame Web Framework](https://aframe.io
 
 > **Cảnh báo: cần GPU mạnh — không mở trên điện thoại di động.**
 
-**Yêu cầu GPU:** trình duyệt của bạn phải báo cáo tối thiểu 32 texture unit (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 chỉ đảm bảo 16, và trên thiết bị chỉ có 16 unit, một phần cảnh sẽ không được vẽ. Bạn có thể kiểm tra thiết bị của mình tại [webglreport.com](https://webglreport.com/?v=2) ở mục "Max Texture Image Units".
+**Yêu cầu GPU:** trình duyệt có WebGL2 và 16 texture unit (`MAX_TEXTURE_IMAGE_UNITS`), mức tối thiểu mà WebGL2 đảm bảo. Các shader của bầu trời dùng tối đa 13. Bạn có thể kiểm tra thiết bị của mình tại [webglreport.com](https://webglreport.com/?v=2) ở mục "Max Texture Image Units".
 
 **[Bản demo trực tiếp](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Bầu trời thời gian thực theo ngày hôm nay trên sa mạc.
 

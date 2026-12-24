@@ -6,7 +6,7 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 
 > **警告：需要高性能 GPU——请勿在手机上打开。**
 
-**GPU 要求：** 你的浏览器必须报告至少 32 个纹理单元（`MAX_TEXTURE_IMAGE_UNITS`）。WebGL2 只保证 16 个，在只有 16 个单元的设备上，场景的部分内容将无法绘制。你可以在 [webglreport.com](https://webglreport.com/?v=2) 的 "Max Texture Image Units" 下查看你的设备数值。
+**GPU 要求：** 支持 WebGL2 并具有 16 个纹理单元（`MAX_TEXTURE_IMAGE_UNITS`）的浏览器，这是 WebGL2 保证的最低数量。天空自身的着色器最多使用 13 个。你可以在 [webglreport.com](https://webglreport.com/?v=2) 的 "Max Texture Image Units" 下查看你的设备数值。
 
 **[在线演示](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — 沙漠上空，按今天日期呈现的实时天空。
 

@@ -6,7 +6,7 @@ A-Starry-Sky ایک [A-Frame Web Framework](https://aframe.io/) کے لیے آس
 
 > **انتباہ: طاقتور GPU درکار ہے — اسے موبائل فون پر نہ کھولیں۔**
 
-**GPU کی ضرورت:** آپ کے براؤزر کو کم از کم 32 ٹیکسچر یونٹس (`MAX_TEXTURE_IMAGE_UNITS`) رپورٹ کرنے چاہئیں۔ WebGL2 صرف 16 کی ضمانت دیتا ہے، اور 16 یونٹس والے آلے پر منظر کے کچھ حصے نہیں دکھائی دیں گے۔ آپ [webglreport.com](https://webglreport.com/?v=2) پر "Max Texture Image Units" کے تحت اپنا آلہ جانچ سکتے ہیں۔
+**GPU کی ضرورت:** WebGL2 اور 16 ٹیکسچر یونٹس (`MAX_TEXTURE_IMAGE_UNITS`) والا براؤزر، جو WebGL2 کی ضمانت شدہ کم از کم تعداد ہے۔ آسمان کے اپنے شیڈرز زیادہ سے زیادہ 13 استعمال کرتے ہیں۔ آپ [webglreport.com](https://webglreport.com/?v=2) پر "Max Texture Image Units" کے تحت اپنا آلہ جانچ سکتے ہیں۔
 
 **[Live Demo](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — صحرا پر آج کی تاریخ کا حقیقی وقت کا آسمان۔
 

@@ -83,11 +83,10 @@ independently-packed channels -- at quality 90 the round-trip error reaches
 579 KB at 2048x1024. Two separate *grayscale* maps compress cleanly at around
 115 KB combined, and grayscale has no cross-channel artifacts to worry about.
 
-The cost is one extra sampler. Note that the worst-case moon pass (clouds +
-aurora + eclipse shadow LuT) already binds 17 samplers, past WebGL2's guaranteed
-minimum of 16; this takes it to 19. That is fine on the >=32-unit hardware the
-project already requires, but it is the budget to watch if anything else is
-added.
+The cost is one extra sampler. The worst-case moon pass (clouds + aurora + halos +
+eclipse shadow LUT) binds 13 with both maps, against WebGL2's guaranteed minimum of
+16, so there is room. If that budget ever gets tight, packing the two on the GPU at
+load time would give one back without touching the files.
 
 ## Provenance and licensing
 

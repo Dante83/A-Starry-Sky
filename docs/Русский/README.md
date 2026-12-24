@@ -6,7 +6,7 @@ A-Starry-Sky — это небесный купол для [A-Frame Web Framewor
 
 > **Предупреждение: требуется мощный GPU — не открывайте на мобильном телефоне.**
 
-**Требования к GPU:** ваш браузер должен сообщать не менее 32 текстурных блоков (`MAX_TEXTURE_IMAGE_UNITS`). WebGL2 гарантирует только 16, и на устройстве с 16 блоками части сцены не отрисуются. Проверить свой можно на [webglreport.com](https://webglreport.com/?v=2) в разделе «Max Texture Image Units».
+**Требования к GPU:** браузер с WebGL2 и 16 текстурными блоками (`MAX_TEXTURE_IMAGE_UNITS`) — это минимум, который гарантирует WebGL2. Шейдеры самого неба используют не более 13. Проверить свой можно на [webglreport.com](https://webglreport.com/?v=2) в разделе «Max Texture Image Units».
 
 **[Живая демонстрация](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — Небо в реальном времени на сегодняшнюю дату над пустыней.
 

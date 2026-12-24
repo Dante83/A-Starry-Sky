@@ -6,7 +6,7 @@ A-Starry-Sky هو قبة سماء لـ [A-Frame Web Framework](https://aframe.io
 
 > **تحذير: يتطلب وحدة معالجة رسومية (GPU) قوية — لا تفتحه على الهاتف المحمول.**
 
-**متطلبات وحدة معالجة الرسوميات:** يجب أن يبلّغ متصفحك عن 32 وحدة نسيج على الأقل (`MAX_TEXTURE_IMAGE_UNITS`). يضمن WebGL2 فقط 16 وحدة، وعلى جهاز يحوي 16 وحدة لن ترسم بعض أجزاء المشهد. يمكنك التحقق من جهازك عبر [webglreport.com](https://webglreport.com/?v=2) تحت "Max Texture Image Units".
+**متطلبات وحدة معالجة الرسوميات:** متصفح يدعم WebGL2 مع 16 وحدة نسيج (`MAX_TEXTURE_IMAGE_UNITS`)، وهو الحد الأدنى الذي يضمنه WebGL2. تستخدم مظللات السماء نفسها 13 وحدة على الأكثر. يمكنك التحقق من جهازك عبر [webglreport.com](https://webglreport.com/?v=2) تحت "Max Texture Image Units".
 
 **[العرض المباشر](https://code-panda.com/examples/a-starry-sky/v1.3.0/explorer?scene=today)** — سماء بالوقت الحقيقي لتاريخ اليوم فوق الصحراء.
 
