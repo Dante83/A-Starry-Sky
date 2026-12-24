@@ -36,7 +36,7 @@ function page(build, name, query){
   return `<!DOCTYPE html><html><head><meta charset="utf-8">${seed}${head}<style>.a-loader-title,.a-enter-vr{display:none!important}</style></head><body>
     <a-scene light="defaultLightsEnabled: false" xr-mode-ui="enabled: false" shadow="type: pcfsoft" renderer="antialias: false">
       ${skyMarkup(s)}
-      <a-entity camera="fov: ${s.fov ?? 80}; far: 10000" position="0 1.6 0"></a-entity>
+      <a-entity camera="fov: ${s.fov ?? 80}; far: 10000" position="0 ${s.height ?? 1.6} 0"></a-entity>
       ${query.has('ground') ? '<a-plane rotation="-90 0 0" width="8000" height="8000" color="#a08060"></a-plane><a-sphere position="0 2 -8" radius="1.5" color="#ddd"></a-sphere><a-box position="60 30 -400" width="60" height="60" depth="60" color="#777"></a-box>' : ''}
     </a-scene></body></html>`;
 }

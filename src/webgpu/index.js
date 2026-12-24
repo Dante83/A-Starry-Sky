@@ -12,16 +12,17 @@ import {AuroraRenderer} from './passes/aurora.js';
 import {TextureArrayBuilder, StellarLUTLibrary} from './textures.js';
 import {SunRenderer} from './passes/sun.js';
 import {MoonRenderer} from './passes/moon.js';
-import {pending} from './pending.js';
+import {WorldLightingRenderer} from './passes/world-lighting.js';
 
 StarrySky.TextureArrayBuilder = TextureArrayBuilder;
 Object.assign(StarrySky.LUTlibraries, {AtmosphericLUTLibrary, StellarLUTLibrary, CloudLUTLibrary});
-Object.assign(StarrySky.Renderers, pending.Renderers, {
+Object.assign(StarrySky.Renderers, {
   AtmosphereRenderer,
   AuroraRenderer,
   CloudRenderer,
   FogRenderer,
   MeteringSurveyRenderer,
   MoonRenderer,
-  SunRenderer
+  SunRenderer,
+  WorldLightingRenderer
 });
