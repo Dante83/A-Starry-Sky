@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 //Frozen reference skies, drawn the same way by the GLSL and the WebGPU build.
 //date is local time at the given place, as in <sky-date>. look is [yaw, pitch] in degrees.
 const texas = {lat: 29.3709, lon: -100.8959, utc: -5};
@@ -25,8 +27,17 @@ export const scenes = {
   moonclouds:{...texas, date: '2024-06-21 23:00:00', face: ['moon', 40, 30], clouds: {coverage: 35, type: 0.5}}
 };
 
+//The example page's skies too, as menu-<name>, with their clocks stopped.
+const menu = new Function(fs.readFileSync(new URL('../../examples/desert-webgpu-scenes.js', import.meta.url), 'utf8') + '; return SCENES;')();
+const menuLook = {eclipse: {track: 'sun'}, 'lunar-eclipse': {track: 'moon'}, 'moon-halo': {track: 'moon'}};
+Object.keys(menu).forEach(function(name){
+  scenes['menu-' + name] = {...(menuLook[name] || (menu[name].group === 'Halos' ? {track: 'sun'} : {look: [200, 25]})),
+    inner: menu[name].inner.replace(/<sky-speed>.*?<\/sky-speed>/, '<sky-speed>0</sky-speed>')};
+});
+
 const tag = (name, value) => value === undefined ? '' : `<${name}>${value}</${name}>`;
 export function skyMarkup(s){
+  if(s.inner) return `<a-starry-sky web-worker-src="../dist/wasm/starry-sky-web-worker.js">${s.inner}</a-starry-sky>`;
   const c = s.clouds;
   return `<a-starry-sky web-worker-src="../dist/wasm/starry-sky-web-worker.js">
     <sky-location>${tag('sky-latitude', s.lat)}${tag('sky-longitude', s.lon)}</sky-location>
