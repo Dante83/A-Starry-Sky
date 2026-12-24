@@ -2,7 +2,6 @@
 const nothing = function(){ this.tick = this.firstTick = function(){}; };
 
 export const pending = {
-  CloudLUTLibrary: function(){},
   Renderers: {
     CloudRenderer: nothing,
     WorldLightingRenderer: nothing
