@@ -6,7 +6,7 @@
 //JavaScript here, so each pass only ever contains what it uses.
 //
 //Any texture read inside a branch names its level: WGSL has no implicit derivatives there.
-import {Fn, If, Loop, float, int, ivec2, vec2, vec3, vec4, mix, select, smoothstep, cross, texture, texture3D, dFdx, dFdy} from 'three/tsl';
+import {Fn, If, Loop, hash, float, int, ivec2, vec2, vec3, vec4, mix, select, smoothstep, cross, texture, texture3D, dFdx, dFdy} from 'three/tsl';
 import {METERS_TO_KM, sRGBToLinear, linearTosRGB} from './atmosphere-functions.js';
 
 const LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -51,7 +51,11 @@ export function createSkyNodes(A, U, T){
   const starDaylightFade = () => smoothstep(0.8, 1.0, U.sunHorizonFade).oneMinus();
 
   //Stars
-  const rand = x => x.mul(12.9898 + 78.233).mod(3.14).sin().mul(43758.5453).fract();
+  //An integer hash, where the GLSL takes fract(sin(mod(x * 91.2, 3.14)) * 43758.5). The
+  //arguments run to a million, so that one hangs on the last bit of x * 91.2, and noise()
+  //needs rand(i + 1) here to equal rand(i) one step later. WebGPU rounded the two
+  //differently, and stars popped at every step. The offset keeps x positive.
+  const rand = x => hash(int(x).add(1 << 24));
   const noise = Fn(function([x]){
     const i = x.floor().toVar();
     return mix(rand(i), rand(i.add(1.0)), smoothstep(0.0, 1.0, x.fract()));

@@ -31,7 +31,7 @@ export function skyMarkup(s){
   return `<a-starry-sky web-worker-src="../dist/wasm/starry-sky-web-worker.js">
     <sky-location>${tag('sky-latitude', s.lat)}${tag('sky-longitude', s.lon)}</sky-location>
     <sky-time>${tag('sky-date', s.date)}${tag('sky-utc-offset', s.utc)}${tag('sky-speed', s.speed ?? 0)}</sky-time>
-    <sky-lighting><sky-atmospheric-perspective-type>advanced</sky-atmospheric-perspective-type></sky-lighting>
+    <sky-lighting>${tag('sky-atmospheric-perspective-type', s.fog ?? 'advanced')}</sky-lighting>
     ${s.halos ? `<sky-halos>${tag('sky-halo-ice-cloud', s.halos)}</sky-halos>` : ''}
     ${s.aurora ? `<sky-aurora>${tag('sky-aurora-activity', s.aurora)}</sky-aurora>` : ''}
     ${c ? `<sky-clouds>${tag('sky-cloud-coverage', c.coverage)}${tag('sky-cloud-type', c.type)}
