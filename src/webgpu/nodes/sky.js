@@ -32,10 +32,14 @@ export function createSkyNodes(A, U, T){
     const at = vec3(uv, z).toVar(), horizon = vec3(0.5, uv.y, z).toVar();
     const lookup = (table, where) => texture3D(table, where, 0).rgb;
     const mie = lookup(T.mie, at).toVar(), rayleigh = lookup(T.rayleigh, at).toVar();
-    const shadow = A.earthsShadowGeometry(direction, source).toVar();
-    //The shadow only ever darkens.
-    mie.assign(mix(fade.mul(lookup(T.mie, horizon)), mie, A.earthsShadowRatio(shadow, C.oneOverMieScaleHeight)).min(mie));
-    rayleigh.assign(mix(fade.mul(lookup(T.rayleigh, horizon)), rayleigh, A.earthsShadowRatio(shadow, C.oneOverRayleighScaleHeight)).min(rayleigh));
+    //No air we can see from the ground is in the Earth's shadow while the light is up. Below
+    //the horizon the dome looks through the Earth, so there it is still asked.
+    If(source.y.lessThan(0.01).or(direction.y.lessThan(0.0)), function(){
+      const shadow = A.earthsShadowGeometry(direction, source).toVar();
+      //The shadow only ever darkens.
+      mie.assign(mix(fade.mul(lookup(T.mie, horizon)), mie, A.earthsShadowRatio(shadow, C.oneOverMieScaleHeight)).min(mie));
+      rayleigh.assign(mix(fade.mul(lookup(T.rayleigh, horizon)), rayleigh, A.earthsShadowRatio(shadow, C.oneOverRayleighScaleHeight)).min(rayleigh));
+    });
     return mie.mul(A.miePhase(cosTheta)).add(rayleigh.mul(A.rayleighPhase(cosTheta))).mul(intensity).mul(fade.mul(fade));
   });
   //Only what can add to the sky is worked out. Each of these conditions is the same for the whole
