@@ -168,7 +168,7 @@ const all = [...Object.values(pools).flat(), ...batch(g.place, g.date, {rate: 10
 check(all.every(m => m.raw.every(Number.isFinite)), 'no NaN');
 check(all.every(m => m.track.every((k, i) => k.light >= 0 && k.rgb.every(v => v >= 0) && (i === 0 || k.s >= m.track[i - 1].s))), 'tracks run forwards, and nothing is negative');
 check(one.list.every((m, i) => i === 0 || m.start >= one.list[i - 1].start), 'meteors come in the order they start');
-const t = performance.now(), storm = batch([25, -105], PEAKS[10].date, {rate: 250}).list.length;
+const t = performance.now(), storm = batch(PEAKS[10].place, PEAKS[10].date, {rate: 3000}).list.length;
 console.log(`      a storm of ${storm} in five minutes takes ${(performance.now() - t).toFixed(1)} ms`);
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

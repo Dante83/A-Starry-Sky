@@ -590,6 +590,27 @@ The colors can still be changed, realistic or not. For a cold blue aurora with n
 </a-scene>
 ```
 
+## Meteor Showers
+
+*WebGPU build only.* Shooting stars fall on any dark night, a few an hour, and many more near the peak of a shower. The state engine picks them from the date and place: thirteen showers, each streaming from its own spot among the stars, and the strays of an ordinary night. How each one burns, and what colours it burns with, is worked out from its speed and material and from measured meteor spectra.
+
+They are **on by default** at their true rates, which are quiet: expect to wait a few minutes for one on most nights.
+
+Tag | Description | Default Value
+:--- | :--- | :---
+`<sky-meteors>` | Parent tag. Contains all child tags related to meteors. | N/A
+`<sky-meteor-rate>` | How many times the true number fall. 0 turns them off. Past 10 only the richest shower of the night keeps growing, so a few thousand near its peak is a meteor storm. This value is read every frame. | 1
+
+```html
+<a-starry-sky>
+  <sky-meteors>
+    <sky-meteor-rate>5</sky-meteor-rate>
+  </sky-meteors>
+</a-starry-sky>
+```
+
+Meteors fall in real time whatever `<sky-speed>` is, so a time-lapse is not flooded with them. `examples/meteor-showers.html` opens on the peak of each shower.
+
 ## Enabling Halos, Sundogs and Arcs
 
 When thin, high ice cloud (cirrostratus) veils the sky, the sun and the moon grow rings, bright spots and arcs. This is sunlight turned by hexagonal ice crystals, and A-Starry-Sky draws it from the real optics: `src/python/halo-baker/` ray traces light through thousands of crystals, with the dispersion of ice, and packs the result into `assets/halos/halo-atlas.webp`.

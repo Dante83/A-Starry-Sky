@@ -21,6 +21,9 @@ A-Starry-Sky is MIT licensed (see [LICENSE.md](LICENSE.md)). It stands on the wo
 * [Water caustics texture](https://opengameart.org/content/water-caustics-effect-small) by leeor_net, reused for the aurora.
 * Milky Way maps are generated with [galpy](https://github.com/jobovy/galpy) (BSD-3-Clause) and the dust reddening map of [Schlegel, Finkbeiner & Davis (1998)](https://doi.org/10.1086/305772).
 
+* Meteor colours are baked from the [catalogue of representative meteor spectra](https://doi.org/10.1051/0004-6361/201425047) of Vojacek et al. (2015) and line data from the [NIST Atomic Spectra Database](https://www.nist.gov/pml/atomic-spectra-database).
+* Meteor shower peaks, rates and radiants are from the [International Meteor Organization's 2027 calendar](https://imo.net/files/meteor-shower/cal2027.pdf), and how they rise and fall from Jenniskens (1994).
+
 ## Ideas and papers
 
 Andrew Schneider and Nathan Vos (*The Real-time Volumetric Cloudscapes of Horizon Zero Dawn*), Sébastien Hillaire (*Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite*), Oskar Elek's sky model, Schneegans et al. (2025, *Physically Based Real-Time Rendering of Eclipses*), Hestroffer & Magnan (1998) on limb darkening, and the Skybolt cloud coverage profile. These are techniques described in talks and papers; no code is taken from them.

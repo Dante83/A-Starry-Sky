@@ -1,3 +1,7 @@
+**Unreleased**
+* Added **meteor showers** to the WebGPU build: thirteen showers and the strays of any night, at their true rates, with colours from measured meteor spectra. On by default; `<sky-meteor-rate>` turns them up, down or off. Try `examples/meteor-showers.html`.
+* Rebuilt the state engine with Emscripten 4.0.14 through the new `src/python/build-wasm.py`: the same numbers, about a quarter faster and half the size.
+
 **Version 1.3.1**
 * A missing `<sky-utc-offset>` now defaults to the longitude's time zone, `round(longitude / 15)`, instead of UTC-7.
 * `<sky-atmosphere-height>` is now read; it was silently ignored.
