@@ -1,0 +1,13 @@
+//The WebGPU build of A-Starry-Sky. Load it after the shared scripts (see
+//examples/desert-webgpu.html): it registers its own renderers and tables under the names
+//SkyDirector already builds everything through, so the tags, assets, astronomy and lighting
+//are the same code as the WebGL2 build.
+import {AtmosphericLUTLibrary} from './passes/atmosphere-tables.js';
+import {AtmosphereRenderer} from './passes/dome.js';
+import {MeteringSurveyRenderer} from './passes/metering.js';
+import {TextureArrayBuilder, StellarLUTLibrary} from './textures.js';
+import {pending} from './pending.js';
+
+StarrySky.TextureArrayBuilder = TextureArrayBuilder;
+Object.assign(StarrySky.LUTlibraries, {AtmosphericLUTLibrary, StellarLUTLibrary, CloudLUTLibrary: pending.CloudLUTLibrary});
+Object.assign(StarrySky.Renderers, pending.Renderers, {AtmosphereRenderer, MeteringSurveyRenderer});

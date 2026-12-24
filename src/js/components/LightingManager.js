@@ -235,99 +235,114 @@ StarrySky.LightingManager = function(skyDirector){
   const moonAmbientLUT = new Float32Array(N_LUT * STRIDE);
   const tempBuffer = new Float32Array(numPixels * 4);
 
-  // Snapshot uniforms we'll temporarily clobber.
-  const meteringUniforms = meteringSurveyRenderer.meteringSurveyVar.material.uniforms;
-  const _saved = {
-    sunPosition: meteringUniforms.sunPosition.value,
-    moonPosition: meteringUniforms.moonPosition.value,
-    sunHorizonFade: meteringUniforms.sunHorizonFade.value,
-    moonHorizonFade: meteringUniforms.moonHorizonFade.value,
-    scatteringSunIntensity: meteringUniforms.scatteringSunIntensity.value,
-    scatteringMoonIntensity: meteringUniforms.scatteringMoonIntensity.value,
-    sunLuminosity: meteringUniforms.sunLuminosity.value,
-    moonLuminosity: meteringUniforms.moonLuminosity.value,
-    starsExposure: meteringUniforms.starsExposure.value,
-    moonLightColor: meteringUniforms.moonLightColor.value,
-  };
-  // The metering shader multiplies moon scattering by moonLightColor (= the WASM's
-  // skyState.moon.lightingModifier). The WASM appears to leave that at the eclipse-base
-  // (1, 0.5, 0.1) outside an eclipse, which would gild the entire moon-LUT bake. Force
-  // it to neutral white during bake so the LUT captures the spectral character of moon
-  // scattering only, without the eclipse-formula bias.
-  const neutralMoonColor = new THREE.Vector3(1, 1, 1);
-
   // Peak intensity values matching what the live system uses near zenith.
   const PEAK_SCAT_SUN = 10.0;
   const PEAK_SUN_LUM = 100000.0;
   const PEAK_SCAT_MOON = 0.5;
   const PEAK_MOON_LUM = 100.0;
 
-  const sunPosScratch = new THREE.Vector3();
-  const moonPosScratch = new THREE.Vector3();
-  const farBelow = new THREE.Vector3(0, -1, 0);
-
-  function horizonFade(cosZ){
-    // Smooth fade - full above ~+5deg, zero below ~-3deg. Roughly matches the
-    // analytic shape used by the WASM live state.
-    return Math.max(0, Math.min(1, 0.5 + 6.0 * cosZ));
-  }
-
-  function bakeOne(lut, isSunLut){
+  // The WebGPU build surveys all 64 skies in one go and has them read back by now
+  // (src/webgpu/passes/metering.js): the sun's 32, then the moon's, lowest first.
+  if(meteringSurveyRenderer.ambientSurveys){
+    const surveys = meteringSurveyRenderer.ambientSurveys;
     for(let i = 0; i < N_LUT; ++i){
-      const t = i / (N_LUT - 1);
-      const cosZ = LUT_COSZ_MIN + (LUT_COSZ_MAX - LUT_COSZ_MIN) * t;
-      const sinZ = Math.sqrt(Math.max(1 - cosZ*cosZ, 0));
-      const fade = horizonFade(cosZ);
-      // The metering shader computes alpha as `lunarPass*(moonLum/scatMoon) + solarPass*(sunLum/scatSun)`.
-      // Setting either denominator to 0 produces NaN even though the numerator is also 0,
-      // so we use a tiny non-zero value for the "off" source - its contribution stays
-      // negligible but the divide is well-defined.
-      const TINY = 1e-9;
-      if(isSunLut){
-        sunPosScratch.set(sinZ, cosZ, 0).normalize();
-        meteringUniforms.sunPosition.value = sunPosScratch;
-        meteringUniforms.moonPosition.value = farBelow;
-        meteringUniforms.sunHorizonFade.value = fade;
-        meteringUniforms.moonHorizonFade.value = 0.0;
-        meteringUniforms.scatteringSunIntensity.value = PEAK_SCAT_SUN;
-        meteringUniforms.scatteringMoonIntensity.value = TINY;
-        meteringUniforms.sunLuminosity.value = PEAK_SUN_LUM;
-        meteringUniforms.moonLuminosity.value = 0.0;
-      } else {
-        moonPosScratch.set(sinZ, cosZ, 0).normalize();
-        meteringUniforms.sunPosition.value = farBelow;
-        meteringUniforms.moonPosition.value = moonPosScratch;
-        meteringUniforms.sunHorizonFade.value = 0.0;
-        meteringUniforms.moonHorizonFade.value = fade;
-        meteringUniforms.scatteringSunIntensity.value = TINY;
-        meteringUniforms.scatteringMoonIntensity.value = PEAK_SCAT_MOON;
-        meteringUniforms.sunLuminosity.value = 0.0;
-        meteringUniforms.moonLuminosity.value = PEAK_MOON_LUM;
-      }
-      meteringUniforms.starsExposure.value = 0.0;
-      meteringUniforms.moonLightColor.value = neutralMoonColor;
-
-      meteringSurveyRenderer.meteringSurveyRenderer.compute();
-      const rt = meteringSurveyRenderer.meteringSurveyRenderer.getCurrentRenderTarget(meteringSurveyRenderer.meteringSurveyVar);
-      renderer.readRenderTargetPixels(rt, 0, 0, meteringSize, meteringSize, tempBuffer);
-      project(tempBuffer, lut, i * STRIDE);
+      project(surveys.subarray(i * numPixels * 4, (i + 1) * numPixels * 4), sunAmbientLUT, i * STRIDE);
+      project(surveys.subarray((N_LUT + i) * numPixels * 4, (N_LUT + i + 1) * numPixels * 4), moonAmbientLUT, i * STRIDE);
     }
   }
+  else{
+    bakeAmbientLUTs();
+  }
 
-  bakeOne(sunAmbientLUT, true);
-  bakeOne(moonAmbientLUT, false);
+  function bakeAmbientLUTs(){
+    // Snapshot uniforms we'll temporarily clobber.
+    const meteringUniforms = meteringSurveyRenderer.meteringSurveyVar.material.uniforms;
+    const _saved = {
+      sunPosition: meteringUniforms.sunPosition.value,
+      moonPosition: meteringUniforms.moonPosition.value,
+      sunHorizonFade: meteringUniforms.sunHorizonFade.value,
+      moonHorizonFade: meteringUniforms.moonHorizonFade.value,
+      scatteringSunIntensity: meteringUniforms.scatteringSunIntensity.value,
+      scatteringMoonIntensity: meteringUniforms.scatteringMoonIntensity.value,
+      sunLuminosity: meteringUniforms.sunLuminosity.value,
+      moonLuminosity: meteringUniforms.moonLuminosity.value,
+      starsExposure: meteringUniforms.starsExposure.value,
+      moonLightColor: meteringUniforms.moonLightColor.value,
+    };
+    // The metering shader multiplies moon scattering by moonLightColor (= the WASM's
+    // skyState.moon.lightingModifier). The WASM appears to leave that at the eclipse-base
+    // (1, 0.5, 0.1) outside an eclipse, which would gild the entire moon-LUT bake. Force
+    // it to neutral white during bake so the LUT captures the spectral character of moon
+    // scattering only, without the eclipse-formula bias.
+    const neutralMoonColor = new THREE.Vector3(1, 1, 1);
 
-  // Restore the live uniforms so the next worker-driven render isn't disturbed.
-  meteringUniforms.sunPosition.value = _saved.sunPosition;
-  meteringUniforms.moonPosition.value = _saved.moonPosition;
-  meteringUniforms.sunHorizonFade.value = _saved.sunHorizonFade;
-  meteringUniforms.moonHorizonFade.value = _saved.moonHorizonFade;
-  meteringUniforms.scatteringSunIntensity.value = _saved.scatteringSunIntensity;
-  meteringUniforms.scatteringMoonIntensity.value = _saved.scatteringMoonIntensity;
-  meteringUniforms.sunLuminosity.value = _saved.sunLuminosity;
-  meteringUniforms.moonLuminosity.value = _saved.moonLuminosity;
-  meteringUniforms.starsExposure.value = _saved.starsExposure;
-  meteringUniforms.moonLightColor.value = _saved.moonLightColor;
+    const sunPosScratch = new THREE.Vector3();
+    const moonPosScratch = new THREE.Vector3();
+    const farBelow = new THREE.Vector3(0, -1, 0);
+
+    function horizonFade(cosZ){
+      // Smooth fade - full above ~+5deg, zero below ~-3deg. Roughly matches the
+      // analytic shape used by the WASM live state.
+      return Math.max(0, Math.min(1, 0.5 + 6.0 * cosZ));
+    }
+
+    function bakeOne(lut, isSunLut){
+      for(let i = 0; i < N_LUT; ++i){
+        const t = i / (N_LUT - 1);
+        const cosZ = LUT_COSZ_MIN + (LUT_COSZ_MAX - LUT_COSZ_MIN) * t;
+        const sinZ = Math.sqrt(Math.max(1 - cosZ*cosZ, 0));
+        const fade = horizonFade(cosZ);
+        // The metering shader computes alpha as `lunarPass*(moonLum/scatMoon) + solarPass*(sunLum/scatSun)`.
+        // Setting either denominator to 0 produces NaN even though the numerator is also 0,
+        // so we use a tiny non-zero value for the "off" source - its contribution stays
+        // negligible but the divide is well-defined.
+        const TINY = 1e-9;
+        if(isSunLut){
+          sunPosScratch.set(sinZ, cosZ, 0).normalize();
+          meteringUniforms.sunPosition.value = sunPosScratch;
+          meteringUniforms.moonPosition.value = farBelow;
+          meteringUniforms.sunHorizonFade.value = fade;
+          meteringUniforms.moonHorizonFade.value = 0.0;
+          meteringUniforms.scatteringSunIntensity.value = PEAK_SCAT_SUN;
+          meteringUniforms.scatteringMoonIntensity.value = TINY;
+          meteringUniforms.sunLuminosity.value = PEAK_SUN_LUM;
+          meteringUniforms.moonLuminosity.value = 0.0;
+        } else {
+          moonPosScratch.set(sinZ, cosZ, 0).normalize();
+          meteringUniforms.sunPosition.value = farBelow;
+          meteringUniforms.moonPosition.value = moonPosScratch;
+          meteringUniforms.sunHorizonFade.value = 0.0;
+          meteringUniforms.moonHorizonFade.value = fade;
+          meteringUniforms.scatteringSunIntensity.value = TINY;
+          meteringUniforms.scatteringMoonIntensity.value = PEAK_SCAT_MOON;
+          meteringUniforms.sunLuminosity.value = 0.0;
+          meteringUniforms.moonLuminosity.value = PEAK_MOON_LUM;
+        }
+        meteringUniforms.starsExposure.value = 0.0;
+        meteringUniforms.moonLightColor.value = neutralMoonColor;
+
+        meteringSurveyRenderer.meteringSurveyRenderer.compute();
+        const rt = meteringSurveyRenderer.meteringSurveyRenderer.getCurrentRenderTarget(meteringSurveyRenderer.meteringSurveyVar);
+        renderer.readRenderTargetPixels(rt, 0, 0, meteringSize, meteringSize, tempBuffer);
+        project(tempBuffer, lut, i * STRIDE);
+      }
+    }
+
+    bakeOne(sunAmbientLUT, true);
+    bakeOne(moonAmbientLUT, false);
+
+    // Restore the live uniforms so the next worker-driven render isn't disturbed.
+    meteringUniforms.sunPosition.value = _saved.sunPosition;
+    meteringUniforms.moonPosition.value = _saved.moonPosition;
+    meteringUniforms.sunHorizonFade.value = _saved.sunHorizonFade;
+    meteringUniforms.moonHorizonFade.value = _saved.moonHorizonFade;
+    meteringUniforms.scatteringSunIntensity.value = _saved.scatteringSunIntensity;
+    meteringUniforms.scatteringMoonIntensity.value = _saved.scatteringMoonIntensity;
+    meteringUniforms.sunLuminosity.value = _saved.sunLuminosity;
+    meteringUniforms.moonLuminosity.value = _saved.moonLuminosity;
+    meteringUniforms.starsExposure.value = _saved.starsExposure;
+    meteringUniforms.moonLightColor.value = _saved.moonLightColor;
+  }
 
   // Pre-computed groundColor in linear space (pow 2.2). Used at runtime to bias
   // the X/Z/Y- hemis (matches what the C++ does to those four hemis).

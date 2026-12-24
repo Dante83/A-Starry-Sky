@@ -250,6 +250,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
   //specialized by feature flags and by which branch of the uber-shader they compiled.
   this.auditTextureUnitBudget = function(){
     const renderer = self.renderer;
+    //The WebGPU renderer has no GL program to count.
+    if(renderer.isWebGPURenderer){
+      return null;
+    }
     const gl = renderer.getContext();
     const textureUnitLimit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
 
@@ -771,6 +775,17 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     return false;
   });
 
+  //WebGPU can only read a target back asynchronously, so its survey renderer brings its own
+  //readSurvey, which returns a promise. WebGL 2 reads it here and returns nothing.
+  this.readMeteringSurvey = function(renderTarget, output){
+    const surveyRenderer = self.renderers.meteringSurveyRenderer;
+    if(surveyRenderer.readSurvey){
+      return surveyRenderer.readSurvey(renderTarget, output);
+    }
+    const size = surveyRenderer.meteringSurveyTextureSize;
+    self.renderer.readRenderTargetPixels(renderTarget, 0, 0, size, size, output);
+  }
+
   this.initializeAutoExposure = async function(){
       const meteringTextureSize = self.renderers.meteringSurveyRenderer.meteringSurveyTextureSize;
       const numberOfPixelsInMeteringBuffer = meteringTextureSize * meteringTextureSize;
@@ -796,7 +811,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       let skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
       const transferableSkyIntialLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
       const transferableIntialSkyLightingFloat32Array = new Float32Array(transferableSkyIntialLightingBuffer);
-      self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, transferableIntialSkyLightingFloat32Array);
+      let pendingRead = self.readMeteringSurvey(skyRenderTarget, transferableIntialSkyLightingFloat32Array);
+      if(pendingRead){
+        await pendingRead;
+      }
 
       //Determine if our sun is the dominant light source when we start
       self.dominantLightIsSun0 = true;
@@ -821,7 +839,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       skyRenderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
       self.transferableSkyFinalLightingBuffer = new ArrayBuffer(BYTES_PER_32_BIT_FLOAT * numberOfPixelsInMeteringBuffer * 4);
       self.transferableSkyFinalLightingFloat32Array = new Float32Array(self.transferableSkyFinalLightingBuffer);
-      self.renderer.readRenderTargetPixels(skyRenderTarget, 0, 0, meteringTextureSize, meteringTextureSize, self.transferableSkyFinalLightingFloat32Array);
+      pendingRead = self.readMeteringSurvey(skyRenderTarget, self.transferableSkyFinalLightingFloat32Array);
+      if(pendingRead){
+        await pendingRead;
+      }
 
       //Get the look at target for our camera to see where we are looking
       const cameraLookAtTarget = new THREE.Vector3(self.camera.matrix.elements[8], self.camera.matrix.elements[9], self.camera.matrix.elements[10]);
@@ -870,8 +891,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       ]);
   }
 
-  this.updateAutoExposure = function(deltaT){
-    const meteringTextureSize = self.renderers.meteringSurveyRenderer.meteringSurveyTextureSize;
+  this.updateAutoExposure = async function(deltaT){
 
     Module._setSunAndMoonTimeTo(self.interpolationT + 2.0 * HALF_A_SECOND * self.speed);
     self.exposureVariables.sunPosition.fromArray(self.rotatedAstroPositions.slice(0, 3));
@@ -886,7 +906,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     const moonIntensityf = self.astronomicalLinearValues[2];
     const renderTarget = self.renderers.meteringSurveyRenderer.render(self.exposureVariables.sunPosition, self.exposureVariables.moonPosition, self.exposureVariables.sunHorizonFade, self.exposureVariables.moonHorizonFade);
     self.transferableSkyFinalLightingFloat32Array = new Float32Array(self.transferableSkyFinalLightingBuffer);
-    self.renderer.readRenderTargetPixels(renderTarget, 0, 0, meteringTextureSize, meteringTextureSize, self.transferableSkyFinalLightingFloat32Array);
+    const pendingRead = self.readMeteringSurvey(renderTarget, self.transferableSkyFinalLightingFloat32Array);
+    if(pendingRead){
+      await pendingRead;
+    }
 
     //Once we know what the final estimated position will be, we determine if the final dominant light will be the sun
     //or not
@@ -971,7 +994,13 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
     }
   }
 
-  if(document.readyState === "complete" || document.readyState === "interactive"){
+  if(self.renderer.isWebGPURenderer){
+    //Nothing can be computed or uploaded until the device has been handed out.
+    self.renderer.init().then(function(){
+      self.assetManager = new StarrySky.AssetManager(self);
+    });
+  }
+  else if(document.readyState === "complete" || document.readyState === "interactive"){
     self.assetManager = new StarrySky.AssetManager(self);
   }
   else{
