@@ -153,11 +153,18 @@ for(const [, code, values] of header.matchAll(/MEASURED (\w+) (.*)/g)){
 check(Math.hypot(...whole.GEM.map((v, i) => v - whole.LEO[i])) > 0.5, 'Geminids and Leonids are not the same colour');
 
 console.log('\nAn ordinary night, 10 March 2027 at 35 N');
+const strays = [];
 for(const [label, hour] of [['evening', 3], ['before dawn', 11]]){
   const list = [];
   for(let k = 0; k < 60; ++k) list.push(...batch([35, -105], [2027, 3, 10, hour, 0, 0], {seconds: 1800, speed: 0, rate: 10, seed: 900 + k}).list);
+  strays.push(...list);
   console.log(`      ${label}: ${(list.length / 300).toFixed(1)} an hour over the whole sky`);
 }
+//Durations run from 0.1 to 1.2 s, and about 8% of sporadics last over 0.8 s: Betzler & de Sousa 2022, as quoted in arXiv 2602.11600
+const durations = strays.map(m => m.duration), long = durations.filter(d => d > 0.8).length / durations.length;
+check(long > 0.03 && long < 0.14, `${(100 * long).toFixed(0)}% of strays last over 0.8 s, for about 8% due; half last under ${median(durations).toFixed(2)} s`);
+const speeds = strays.map(m => m.speed).sort((a, b) => a - b);
+check(speeds[speeds.length * 0.05 | 0] < 25 && speeds[speeds.length * 0.95 | 0] > 62, `strays fly at ${speeds[speeds.length * 0.05 | 0].toFixed(0)} to ${speeds[speeds.length * 0.95 | 0].toFixed(0)} km/s`);
 
 console.log('\nThe rest');
 const g = PEAKS[11], one = batch(g.place, g.date, {rate: 5}), two = batch(g.place, g.date, {rate: 5}), three = batch(g.place, g.date, {rate: 5, seed: 2});

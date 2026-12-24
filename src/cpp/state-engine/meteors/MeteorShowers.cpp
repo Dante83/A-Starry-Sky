@@ -31,6 +31,7 @@ struct MeteorSource{
   double spread;                           //degrees
   const float* mix;
   Material material;
+  double speedSpread;                      //km/s either way: none for a shower, whose stones share an orbit
 };
 const MeteorSource SHOWERS[] = {
   {283.15, 80.0, 2.5, 2.5, 0.15, 0.37, 0.45, 41.0, 2.1, 230.0, 49.0, 0.6, -0.2, 0.7, METEOR_MIX_QUA, MIXED},    //0 Quadrantids
@@ -53,15 +54,16 @@ const int NUMBER_OF_SHOWERS = sizeof(SHOWERS) / sizeof(SHOWERS[0]);
 //some from no direction in particular.
 //Here ra is ecliptic longitude from the sun and dec is ecliptic latitude, in degrees. The
 //antihelion rate is the IMO's; the others are set by hand to give the few an hour of an
-//ordinary evening and the dozen or so before dawn.
+//ordinary evening and the dozen or so before dawn. The spreads of speed are set by hand too,
+//leaning fast: at one brightness a slow stone is a far bigger, and so rarer, one.
 const MeteorSource SPORADICS[] = {
-  {0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 3.0, 342.0, 0.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED},   //13 helion
-  {0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 3.0, 198.0, 0.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED},   //14 antihelion
-  {0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 62.0, 3.0, 271.0, 19.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, COMET},  //15 north apex
-  {0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 62.0, 3.0, 273.0, -11.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, COMET}, //16 south apex
-  {0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 36.0, 3.0, 271.0, 58.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED},  //17 north toroidal
-  {0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 36.0, 3.0, 274.0, -60.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED}, //18 south toroidal
-  {0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 40.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, METEOR_MIX_NORMAL, MIXED}      //19 from anywhere at all
+  {0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 32.0, 3.0, 342.0, 0.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED, 8.0},   //13 helion
+  {0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 32.0, 3.0, 198.0, 0.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED, 8.0},   //14 antihelion
+  {0.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 62.0, 3.0, 271.0, 19.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, COMET, 6.0},  //15 north apex
+  {0.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 62.0, 3.0, 273.0, -11.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, COMET, 6.0}, //16 south apex
+  {0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 36.0, 3.0, 271.0, 58.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED, 8.0},  //17 north toroidal
+  {0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 36.0, 3.0, 274.0, -60.0, 0.0, 0.0, 12.0, METEOR_MIX_NORMAL, MIXED, 8.0}, //18 south toroidal
+  {0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 52.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, METEOR_MIX_NORMAL, MIXED, 16.0}      //19 from anywhere at all
 };
 const int NUMBER_OF_SPORADICS = sizeof(SPORADICS) / sizeof(SPORADICS[0]);
 
@@ -79,6 +81,11 @@ const double LIMITING_MAGNITUDE = 6.5;     //the sky a ZHR is quoted for
 static double shareInView(double r){ return 0.352 + 0.065 * (r - 2.0); }
 //Turned up past this, only the richest shower grows, as it does in a real storm
 const float MOST_OF_THE_REST = 10.0f;
+//Small stones crumble as they burn, which spends them sooner than a solid pebble: how many times
+//over their surface has grown by the end
+const double CRUMBLING = 9.0;
+//An eye loses a moving light sooner than a star
+const double FAINTEST_MOVING = 5.0;
 const double FARTHEST = 600.0;             //km along the ground
 const double SKY_EARTH_RADIUS = 6371.0;
 
@@ -230,8 +237,10 @@ bool MeteorShowers::make(const MeteorSource& source, const double* radiant, floa
   for(int i = 0; i < 3; ++i){ from[i] /= length; }
   //How steeply it comes in where it burns, over the curve of the Earth
   const double cosZenith = (from[0] * x + from[1] * (y + SKY_EARTH_RADIUS) + from[2] * z) / sqrt(x * x + (y + SKY_EARTH_RADIUS) * (y + SKY_EARTH_RADIUS) + z * z);
+  //Nothing bound to the sun meets the Earth slower or faster than this
+  const double speed = std::min(std::max(source.speed + source.speedSpread * gaussian(), 11.5), 72.0);
   double peakDistance, peakHeight;
-  if(cosZenith < 0.02 || !burn(source, magnitude, cosZenith, out, peakDistance, peakHeight)){ return false; }
+  if(cosZenith < 0.02 || !burn(source, speed, magnitude, cosZenith, out, peakDistance, peakHeight)){ return false; }
 
   y += peakHeight - 95.0;
   out[2] = static_cast<float>(x + from[0] * peakDistance);
@@ -241,11 +250,11 @@ bool MeteorShowers::make(const MeteorSource& source, const double* radiant, floa
   out[6] = static_cast<float>(-from[1]);
   out[7] = static_cast<float>(-from[2]);
   out[8] = static_cast<float>(apparent);
-  out[10] = static_cast<float>(source.speed);
+  out[10] = static_cast<float>(speed);
   out[11] = static_cast<float>(magnitude);
   out[12] = static_cast<float>(peakHeight);
   //Lasting trains belong to fast, bright meteors
-  out[13] = static_cast<float>(smoothstep(42.0, 65.0, source.speed) * smoothstep(1.5, -3.0, magnitude));
+  out[13] = static_cast<float>(smoothstep(42.0, 65.0, speed) * smoothstep(1.5, -3.0, magnitude));
   out[15] = 0.0f;
   return true;
 }
@@ -253,10 +262,10 @@ bool MeteorShowers::make(const MeteorSource& source, const double* radiant, floa
 //Single body ablation (Ceplecha et al. 1998): the air slows the stone, heats it, and boils it away,
 //and the vapour's energy becomes light. Fills the track, starting where it is first bright
 //enough to see. peakDistance is from there to its brightest, in km.
-bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double cosZenith, float* out, double& peakDistance, double& peakHeight){
+bool MeteorShowers::burn(const MeteorSource& source, double entrySpeed, double magnitude, double cosZenith, float* out, double& peakDistance, double& peakHeight){
   const Material& material = source.material;
   //Mass in kg, from brightness and speed: Jacchia, Verniani & Briggs 1967
-  const double entry = source.speed * 1000.0;
+  const double entry = entrySpeed * 1000.0;
   const double grams = pow(10.0, (55.34 - 8.75 * log10(entry * 100.0) - 1.5 * log10(std::max(cosZenith, 0.1)) - magnitude) / 2.25);
   const double startMass = grams * 0.001;
   //Every stone is a little different
@@ -267,6 +276,7 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
   const double sodium = exp(0.45 * gaussian()), iron = exp(0.3 * gaussian());
 
   struct Step{ double time, distance, height, light, lost, speed; };
+  const double crumbling = CRUMBLING * smoothstep(-1.0, 4.0, magnitude);
   std::vector<Step> steps;
   double mass = startMass, speed = entry, distance = 0.0, time = 0.0, height = 150.0;
   double surface = grains;
@@ -284,7 +294,7 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
       brokenAt = time;
       surface *= flare;
     }
-    const double area = 1.21 * surface * pow(mass / density, 2.0 / 3.0);
+    const double area = 1.21 * surface * (1.0 + crumbling * (1.0 - mass / startMass)) * pow(mass / density, 2.0 / 3.0);
     const double heating = 0.5 * air * speed * speed * speed;
     //Nothing boils until the surface is hot enough; below that it loses the heat by glowing
     const double temperature = pow(heating * 0.25 / 5.1e-8, 0.25);
@@ -306,7 +316,7 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
 
   //From where it is first visible to where it last is
   const double peakLight = pow(10.0, -0.4 * magnitude);
-  const double faintest = std::max(0.004, pow(10.0, -0.4 * (LIMITING_MAGNITUDE - 0.5)) / peakLight) * brightest;
+  const double faintest = std::max(0.004, pow(10.0, -0.4 * (std::max(FAINTEST_MOVING, magnitude + 1.0))) / peakLight) * brightest;
   size_t first = 0, last = steps.size() - 1;
   while(first < brightestAt && steps[first].light < faintest){ ++first; }
   while(last > brightestAt && steps[last].light < faintest){ --last; }

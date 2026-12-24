@@ -25,7 +25,9 @@ const METEOR_COLOR_STRENGTH = {faint: 0.7, bright: 2.0};
 //sky. Against daylight's white every meteor is a shade of cream.
 const METEOR_WHITE = vec3(1.23, 0.956, 0.76);
 const SHUTTER = 0.022;              //seconds the eye smears the head over: it is a streak, never a dot
-const WAKE_SECONDS = 0.075;         //for the light behind the head to fall to a third
+//For the light behind the head to fall to a third. Little ones leave next to none, and are
+//gone in a flick.
+const WAKE_SECONDS = {faint: 0.03, bright: 0.075};
 const WAKE_LIFE = 0.8;              //when nothing of it is left to draw
 const TRAIN_SECONDS = 0.55;         //the same for the green glow a fast, bright one leaves
 const TRAIN_LIFE = [2.5, 16.0];     //when that is gone, for the faintest and the strongest
@@ -196,6 +198,8 @@ export class MeteorRenderer {
       const beat = uneven(headTime, own).toVar();
       const here = e.mul(uneven(given, own)).toVar(), front = eHead.mul(beat).toVar();
 
+      const wakeSeconds = mix(WAKE_SECONDS.faint, WAKE_SECONDS.bright, smoothstep(1.0, 9.0, e)).toVar();
+
       //The head, smeared back along its path, thin in front and fullest just behind
       const smear = vSpeed.x.mul(SHUTTER).max(0.5).toVar();
       const along = y.negate().clamp(0.0, smear).toVar();
@@ -211,8 +215,8 @@ export class MeteorRenderer {
       const passed = y.max(0.0).pow2().div(-4.0).exp().toVar();
       //The soft light beside the wake gathers behind the head, or it would start at a line
       const beside = smoothstep(0.0, 14.0, y.negate()).toVar();
-      const cooling = since.div(-2.0 * WAKE_SECONDS).exp().toVar();
-      const cold = since.div(WAKE_SECONDS * 4.0).clamp(0.0, 1.0).toVar();
+      const cooling = since.div(wakeSeconds.mul(-2.0)).exp().toVar();
+      const cold = since.div(wakeSeconds.mul(4.0)).clamp(0.0, 1.0).toVar();
       const shreds = mx_noise_float(vec3(given.mul(38.0), x.mul(0.22).add(own), since.mul(5.0))).toVar();
       const sway = mx_noise_float(vec3(given.mul(30.0), own, since.mul(3.0).add(9.0))).mul(cold).mul(1.1).toVar();
       const thin = here.max(0.0).sqrt().mul(0.26).add(CORE_PIXELS).min(2.8).mul(mix(1.0, 0.75, cold)).toVar();
@@ -244,7 +248,7 @@ export class MeteorRenderer {
       const glow = body.mul(since.div(-2.0 * TRAIN_SECONDS).exp());
       const embers = body.mul(EMBERS).mul(train).mul(since.div(life.mul(-0.5)).exp());
 
-      const wakeBloom = smoothstep(1.5, 12.0, here).mul(WAKE_BLOOM).mul(since.div(-WAKE_SECONDS).exp()).mul(x.mul(x).div(-2.0 * 6.0 * 6.0).exp()).mul(beside);
+      const wakeBloom = smoothstep(1.5, 12.0, here).mul(WAKE_BLOOM).mul(since.div(wakeSeconds.negate()).exp()).mul(x.mul(x).div(-2.0 * 6.0 * 6.0).exp()).mul(beside);
 
       const light = tint(vLight.xyz, e).mul(sRGBToLinear(vec3(max(wake, 0.0))))
         .add(tint(vHead.xyz, eHead).mul(sRGBToLinear(vec3(point.add(pieces)))))

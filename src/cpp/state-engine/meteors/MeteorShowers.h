@@ -30,5 +30,5 @@ private:
   double random();
   double gaussian();
   bool make(const MeteorSource& source, const double* radiant, float* out);
-  bool burn(const MeteorSource& source, double magnitude, double cosZenith, float* out, double& peakDistance, double& peakHeight);
+  bool burn(const MeteorSource& source, double entrySpeed, double magnitude, double cosZenith, float* out, double& peakDistance, double& peakHeight);
 };
