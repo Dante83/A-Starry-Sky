@@ -65,6 +65,24 @@ const PIECES = [[16.0, 0.09, 0.5], [38.0, -0.16, 0.36], [75.0, 0.05, 0.26]];
 //into curves. Every train of the night hangs in the same ones.
 const WIND = 0.075;
 
+//  A pebble older than the seas
+//  fell half of forever, and then
+//  spent all it was in half a breath,
+//  and will not pass this way again.
+//
+//  We gave it iron, salt and green,
+//  a thread of light, a wind to bend it,
+//  and room enough among the rest
+//  that nothing cuts it short but ending.
+//
+//  So if you came to read the code
+//  and night has found you, leave it. Go
+//  look up. The real ones need no frame,
+//  and no one has to run the show.
+//
+//  A wish, made on the first to fall, Christmas Eve 2026:
+//  may whoever stands beneath this sky
+//  have someone near to say "look!" to.
 export class MeteorRenderer {
   constructor(skyDirector){
     const {A, U, T, data} = skyContext(skyDirector);
