@@ -30,6 +30,7 @@ export const scenes = {
   geminids:  {lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 6}, fov: 80},
   leonid:    {lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 100, shower: 10, pick: 0}, fov: 40},
   leontrain: {lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 100, shower: 10, pick: 0, late: 1.6}, fov: 40},
+  leonlate:  {lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 100, shower: 10, pick: 0, late: 12}, fov: 25},
   meteorstorm:{lat: 25, lon: -105, utc: -7, date: '2023-11-18 03:30:00', meteors: {rate: 3000, shower: 10, pick: 5}, fov: 80},
   perseid:   {lat: 45, lon: -105, utc: -6, date: '2023-08-13 02:00:00', meteors: {rate: 30, shower: 5, pick: 2}, fov: 40},
   lyrid:     {lat: 35, lon: -105, utc: -7, date: '2023-04-23 03:00:00', meteors: {rate: 60, shower: 1, pick: 2}, fov: 40},

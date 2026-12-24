@@ -4,7 +4,8 @@
 //A meteor in the shared buffer: a header, then its track, evenly spaced in time.
 //header: start (s into the batch), duration (s), start point x y z (km), direction x y z,
 //        brightest apparent magnitude, shower, speed (km/s), brightest absolute magnitude,
-//        height at its brightest (km), train strength (0 to 1), and two spare
+//        height at its brightest (km), train strength (0 to 1), when it breaks up (s after its start, or -1),
+//        and one spare
 //track:  distance along the path (km), light (1 at absolute magnitude 0), linear r g b
 //Directions are in the frame the stars are drawn in, x north, y up, z west, with the observer at
 //the origin.

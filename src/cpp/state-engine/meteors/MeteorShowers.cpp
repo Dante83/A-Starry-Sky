@@ -244,7 +244,6 @@ bool MeteorShowers::make(const MeteorSource& source, const double* radiant, floa
   out[12] = static_cast<float>(peakHeight);
   //Lasting trains belong to fast, bright meteors
   out[13] = static_cast<float>(smoothstep(42.0, 65.0, source.speed) * smoothstep(1.5, -3.0, magnitude));
-  out[14] = 0.0f;
   out[15] = 0.0f;
   return true;
 }
@@ -270,6 +269,7 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
   double mass = startMass, speed = entry, distance = 0.0, time = 0.0, height = 150.0;
   double surface = grains;
   bool broken = false;
+  double brokenAt = -1.0;
   double brightest = 0.0;
   size_t brightestAt = 0;
   while(mass > startMass * 1e-4 && speed > 4000.0 && height > 40.0 && time < 14.0){
@@ -279,6 +279,7 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
     const double air = airDensity(height);
     if(!broken && air * speed * speed > strength){
       broken = true;
+      brokenAt = time;
       surface *= flare;
     }
     const double area = 1.21 * surface * pow(mass / density, 2.0 / 3.0);
@@ -313,6 +314,8 @@ bool MeteorShowers::burn(const MeteorSource& source, double magnitude, double co
   peakDistance = steps[brightestAt].distance - begin.distance;
   peakHeight = steps[brightestAt].height;
   out[1] = static_cast<float>(duration);
+  //One that breaks before it can be seen is only dust by then
+  out[14] = static_cast<float>(brokenAt > begin.time && brokenAt < steps[last].time ? brokenAt - begin.time : -1.0);
 
   size_t at = first;
   for(int i = 0; i < METEOR_TRACK_POINTS; ++i){
