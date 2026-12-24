@@ -3,6 +3,7 @@
 #include "world_state/Location.h"
 #include "astro_bodies/SkyManager.h"
 #include "autoexposure/LightingAnalyzer.h"
+#include "meteors/MeteorShowers.h"
 
 class SkyState{
 public:
@@ -11,6 +12,7 @@ public:
   AstroTime* astroTime;
   SkyManager* skyManager;
   LightingAnalyzer* lightingAnalyzer;
+  MeteorShowers* meteorShowers;
   float* memoryPtr;
   void updateHeap32Memory();
 };

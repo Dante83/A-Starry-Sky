@@ -4,6 +4,7 @@
 #include "world_state/Location.h"
 #include "astro_bodies/SkyManager.h"
 #include "autoexposure/LightingAnalyzer.h"
+#include "meteors/MeteorShowers.h"
 #include <emscripten/emscripten.h>
 #include <cmath>
 
@@ -16,6 +17,7 @@ SkyState::SkyState(AstroTime* astroTimePnt, Location* locationPnt, SkyManager* s
   skyManager = skyManagerPnt;
   memoryPtr = memoryPtrIn;
   lightingAnalyzer = lightingAnalyzerPtr;
+  meteorShowers = new MeteorShowers(locationPnt);
 }
 
 SkyState* skyState;
@@ -24,6 +26,7 @@ extern "C" {
   int main();
   void setupSky(double latitude, double longitude, int year, int month, int day, int hour, int minute, double second, float* memoryPtr);
   void updateSky(int year, int month, int day, int hour, int minute, double second);
+  int updateMeteors(int year, int month, int day, int hour, int minute, double second, double duration, double skySpeed, float rate, unsigned int seed, float* meteors, int maximum);
   void initializeMeteringAndLightingDependencies(int widthOfMeteringTexture, int transmittanceTextureSize, float* xyzPtr, float* pixelWeightsPtr, float* groundColorPtr, float* transmittanceLUTPtr, float* fogColorPtr);
   float updateMeteringData(float* skyColorIntensitiesPtr);
   void updateHemisphericalLightingData(float* skyColorIntensitiesPtr, float* hemisphericalAndDirectSkyLightPtr, float hmdViewX, float hmdViewZ);
@@ -82,6 +85,17 @@ void EMSCRIPTEN_KEEPALIVE updateSky(int year, int month, int day, int hour, int 
   skyState->astroTime->setAstroTimeFromYMDHMSTZ(year, month, day, hour, minute, second);
   skyState->skyManager->update();
   skyState->updateHeap32Memory();
+}
+
+//The meteors of the next duration real seconds from this date (UTC), for a sky running at skySpeed.
+//See MeteorShowers.h for what each one holds. This moves the engine to the given date and leaves
+//the memory the sky is read from alone, so copy that out before calling.
+int EMSCRIPTEN_KEEPALIVE updateMeteors(int year, int month, int day, int hour, int minute, double second, double duration, double skySpeed, float rate, unsigned int seed, float* meteors, int maximum){
+  skyState->astroTime->setAstroTimeFromYMDHMSTZ(year, month, day, hour, minute, second);
+  skyState->skyManager->update();
+  //Showers are listed by the J2000 longitude of the sun, 1.397 degrees a century behind today's
+  const double solarLongitude = skyState->skyManager->sun.trueLongitude * RAD_2_DEG - 1.39697 * skyState->astroTime->julianCentury;
+  return skyState->meteorShowers->fill(solarLongitude, skyState->astroTime->localApparentSiderealTime * DEG_2_RAD, duration, skySpeed, rate, seed, meteors, maximum);
 }
 
 //This is just an external wrapper function we can call from our javascript

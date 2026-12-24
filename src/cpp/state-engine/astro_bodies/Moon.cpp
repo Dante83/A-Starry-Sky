@@ -198,6 +198,10 @@ void Moon::setLongitudeOfTheAscendingNodeOfOrbit(double inValue){
 
 void Moon::updateParalacticAngle(){
   double hourAngle = astroTime->localApparentSiderealTime * DEG_2_RAD - rightAscension;
-  double parallacticAngleDenominator = tan(location->latInRads) * cos(declination) - sin(declination) * cos(hourAngle);
+  //Nothing sets the moon's location, so this has always read a latitude of 0 out of empty memory.
+  //Giving it the real one turns the moon in every sky, and this is also the tangent of the angle
+  //rather than the angle: both are listed in the roadmap, to be changed together and looked at.
+  const double latitude = location != nullptr ? location->latInRads : 0.0;
+  double parallacticAngleDenominator = tan(latitude) * cos(declination) - sin(declination) * cos(hourAngle);
   parallacticAngle = parallacticAngleDenominator != 0.0 ? sin(hourAngle) / parallacticAngleDenominator : PI_OVER_TWO;
 }

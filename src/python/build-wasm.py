@@ -33,6 +33,7 @@ MODULES = {
         'sources': [
             'SkyState.cpp',
             'autoexposure/LightingAnalyzer.cpp',
+            'meteors/MeteorShowers.cpp',
             'world_state/AstroTime.cpp',
             'world_state/Location.cpp',
             'astro_bodies/SkyManager.cpp',
@@ -50,7 +51,7 @@ MODULES = {
         ],
         'output': 'state-engine.js',
         'exports': [
-            '_main', '_setupSky', '_updateSky',
+            '_main', '_setupSky', '_updateSky', '_updateMeteors',
             '_initializeMeteringAndLightingDependencies', '_updateMeteringData',
             '_updateDirectLighting', '_updateHemisphericalLightingData',
             '_malloc', '_free',

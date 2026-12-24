@@ -8,6 +8,7 @@
 //
 AstronomicalBody::AstronomicalBody(AstroTime* astroTimeRef){
   astroTime = astroTimeRef;
+  location = nullptr;
 }
 
 //
