@@ -1012,7 +1012,16 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
         window.dispatchEvent(new CustomEvent('starry-sky-webgpu-missing', {detail: message}));
         return;
       }
-      self.assetManager = new StarrySky.AssetManager(self);
+      //The device can be ready before the browser has fetched the renderers that use it.
+      const start = function(){
+        self.assetManager = new StarrySky.AssetManager(self);
+      };
+      if(StarrySky.webgpuLoaded){
+        start();
+      }
+      else{
+        window.addEventListener('starry-sky-webgpu-loaded', start, {once: true});
+      }
     });
   }
   else if(document.readyState === "complete" || document.readyState === "interactive"){

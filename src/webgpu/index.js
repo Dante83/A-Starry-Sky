@@ -26,3 +26,6 @@ Object.assign(StarrySky.Renderers, {
   SunRenderer,
   WorldLightingRenderer
 });
+//SkyDirector waits for this.
+StarrySky.webgpuLoaded = true;
+window.dispatchEvent(new Event('starry-sky-webgpu-loaded'));
