@@ -3,6 +3,7 @@
 //cloud-density.glsl, which explains every constant and choice below; names match it.
 //
 //  const U = createCloudUniforms(skyDirector);    once; set U.cloudNoiseOffset each frame
+//  updateCloudUniforms(U, clouds, seconds);       each frame: takes up changes to data.skyCloud
 //  const D = createCloudDensity(U);
 //
 //Positions q are vec3 nodes, meters from the observer, y up, in the sky frame. distance is
@@ -81,6 +82,11 @@ const COVERAGE_TABLES = [
   [0.180, 0.194, 0.201, 0.177], [0.210, 0.221, 0.226, 0.196], [0.42, 0.35, 0.34, 0.246]
 ];
 
+//Heaps come at 1, 1.2, 1.5, 2, 3 or 6 times the size, so that their noise still tiles.
+const shapeScaleOf = type => 6.0 / Math.max(Math.round(6.0 / speciesValue(SPECIES_SCALES, type)), 1);
+//Seconds for one size of heap to dissolve into the next.
+const SHAPE_FADE_SECONDS = 15.0;
+
 //The uniforms every cloud pass shares, so the shadows always belong to the clouds drawn.
 export function createCloudUniforms(skyDirector){
   const data = skyDirector.assetManager.data, clouds = data.skyCloud, atmosphere = data.skyAtmosphericParameters;
@@ -93,6 +99,9 @@ export function createCloudUniforms(skyDirector){
     cloudWeatherMap: library.weatherMap,
     cloudCoverage: uniform(clouds.coverage),
     cloudType: uniform(clouds.type),
+    cloudDensity: uniform(clouds.density),
+    //x the size of the heaps, y the size they are turning into, z how far along that is
+    cloudShapeScales: uniform(new THREE.Vector3(shapeScaleOf(clouds.type), shapeScaleOf(clouds.type), 0.0)),
     cloudStartHeight: uniform(clouds.startHeight),
     cloudEndHeight: uniform(clouds.endHeight),
     cloudFadeInEndPercent: uniform(clouds.fadeInEndPercent),
@@ -106,6 +115,23 @@ export function createCloudUniforms(skyDirector){
     midCloudType: uniform(clouds.midType),
     midCloudHeight: uniform(clouds.midHeight)
   };
+}
+
+//What the clouds are can change while they are drawn: weather writes to data.skyCloud. Not
+//how fast: a change should take minutes of cloud, or the smoothing over time drags behind.
+export function updateCloudUniforms(U, clouds, seconds){
+  U.cloudCoverage.value = clouds.coverage;
+  U.cloudType.value = clouds.type;
+  U.cloudDensity.value = clouds.density;
+  U.cloudStartHeight.value = clouds.startHeight;
+  U.cloudEndHeight.value = clouds.endHeight;
+  U.midCloudCoverage.value = clouds.midCoverage;
+  U.midCloudType.value = clouds.midType;
+  U.midCloudHeight.value = clouds.midHeight;
+  const scales = U.cloudShapeScales.value;
+  if(scales.z === 0.0) scales.y = shapeScaleOf(clouds.type);
+  if(scales.y !== scales.x) scales.z += seconds / SHAPE_FADE_SECONDS;
+  if(scales.z >= 1.0) scales.set(scales.y, scales.y, 0.0);
 }
 
 export function createCloudDensity(U){
@@ -136,7 +162,9 @@ export function createCloudDensity(U){
   const speciesTop = type => speciesBase(type).add(speciesKey(type, SPECIES_DEPTHS)).min(U.cloudEndHeight);
   const shellBase = () => speciesBase(U.cloudType.sub(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0));
   const shellTop = () => speciesTop(U.cloudType.add(0.5 * CLOUD_TYPE_VARIATION).clamp(0.0, 1.0));
-  const shapeScale = () => float(6.0).div(float(6.0).div(speciesKey(U.cloudType, SPECIES_SCALES)).round().max(1.0));
+  const scales = U.cloudShapeScales;
+  const shapeFade = () => smoothstep(0.0, 1.0, scales.z);
+  const shapeScale = () => mix(scales.x, scales.y, shapeFade());
   const stepScale = () => shapeScale().sqrt();
   const stratiformWeight = type => smoothstep(0.1, 0.4, type).oneMinus();
 
@@ -177,10 +205,12 @@ export function createCloudDensity(U){
       const hf = h.sub(base).div(speciesTop(type).sub(base).max(1.0)).toVar();
       If(hf.greaterThan(0.0).and(hf.lessThan(1.0)).and(coverage.greaterThan(0.0)), function(){
         const stratiform = stratiformWeight(type).toVar();
-        const scale = shapeScale().toVar();
         const heaps = map.r.toVar();
-        If(scale.notEqual(1.0), function(){
-          heaps.assign(weatherMap(noisePosition.xz.div(scale.mul(CLOUD_WEATHER_TILE))).r);
+        If(scales.x.notEqual(1.0), function(){
+          heaps.assign(weatherMap(noisePosition.xz.div(scales.x.mul(CLOUD_WEATHER_TILE))).r);
+        });
+        If(scales.z.greaterThan(0.0), function(){
+          heaps.assign(mix(heaps, weatherMap(noisePosition.xz.div(scales.y.mul(CLOUD_WEATHER_TILE))).r, shapeFade()));
         });
         const sheet = smoothstep(0.2, 0.8, map.b).mul(0.5).add(0.5);
         const footprint = mix(heaps, sheet, stratiform);
@@ -192,7 +222,7 @@ export function createCloudDensity(U){
           .mul(linearGradient(0.0, U.cloudFadeInEndPercent.mul(0.25).max(1e-3), hf));
         const fade = farFade(distance).mul(layerFade).mul(hf.mul(0.75).add(0.25)).toVar();
         If(density.mul(fade).greaterThan(0.0), function(){
-          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: scale.mul(CLOUD_SHAPE_TILE)});
+          inCloud({density, heightFraction: hf, fade, noisePosition, distance, shapeTile: scales.x.mul(CLOUD_SHAPE_TILE), nextShapeTile: scales.y.mul(CLOUD_SHAPE_TILE)});
         });
       });
     });
@@ -236,7 +266,10 @@ export function createCloudDensity(U){
   };
 
   const erodeShape = function(w, strength){
-    const shape = texture3D(U.cloudBaseNoise, w.noisePosition.div(w.shapeTile)).level(0).r;
+    const shape = texture3D(U.cloudBaseNoise, w.noisePosition.div(w.shapeTile)).level(0).r.toVar();
+    if(w.nextShapeTile) If(scales.z.greaterThan(0.0), function(){
+      shape.assign(mix(shape, texture3D(U.cloudBaseNoise, w.noisePosition.div(w.nextShapeTile)).level(0).r, shapeFade()));
+    });
     const amount = mix(float(CLOUD_BASE_EROSION), float(1.0), linearGradient(0.0, 0.2, w.heightFraction)).mul(strength);
     return remap01(w.density, shape.oneMinus().mul(amount), 1.0).clamp(0.0, 1.0).toVar();
   };
@@ -245,7 +278,7 @@ export function createCloudDensity(U){
   const meanModifier = billowy => mix(float(CLOUD_DETAIL_MEAN_WISPY), float(CLOUD_DETAIL_MEAN_BILLOWY), billowy);
 
   const decks = {
-    low: {weather: lowWeather, shape: () => float(1.0), detail: () => float(1.0), scale: () => float(CLOUD_DENSITY_SCALE), detailTile: CLOUD_DETAIL_TILE},
+    low: {weather: lowWeather, shape: () => float(1.0), detail: () => float(1.0), scale: () => U.cloudDensity.mul(CLOUD_DENSITY_SCALE), detailTile: CLOUD_DETAIL_TILE},
     mid: {weather: midWeather, shape: () => midKey(MID_CLOUD_SHAPE_AMOUNTS), detail: () => midKey(MID_CLOUD_DETAIL_AMOUNTS), scale: midExtinction, detailTile: MID_CLOUD_DETAIL_TILE}
   };
   //A Fn with a layout becomes a WGSL function, but three keeps its code for every later shader,

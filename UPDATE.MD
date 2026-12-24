@@ -1,5 +1,6 @@
 **Unreleased**
 * Added **meteor showers** to the WebGPU build: thirteen showers and the strays of any night, at their true rates, with colours from measured meteor spectra. On by default; `<sky-meteor-rate>` turns them up, down or off. Try `examples/meteor-showers.html`.
+* Clouds can now change while the sky runs, in the WebGPU build: write cover, type, heights, wind or the new `density` to `assetManager.data.skyCloud` and the sky follows. Weather from the-cloud-factory uses this to roll fronts in.
 * Rebuilt the state engine with Emscripten 4.0.14 through the new `src/python/build-wasm.py`: the same numbers, about a quarter faster and half the size.
 
 **Version 1.3.1**

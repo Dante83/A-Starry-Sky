@@ -81,8 +81,8 @@ export class CloudShadows {
       textureStore(midMap, texel, vec4(throughMidDeck(c, sunPosition), throughMidDeck(c, moonPosition)));
     })().compute(MID_MAP_SIZE * MID_MAP_SIZE);
 
-    const midDeckMiddle = clouds.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + clouds.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]));
     const tickMidMap = function(){
+      const midDeckMiddle = clouds.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + clouds.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]));
       //The lower of the lights that are up; the map serves both.
       let lightY = 1.0;
       [skyState.sun, skyState.moon].forEach(function({position}){
@@ -96,6 +96,7 @@ export class CloudShadows {
     //The ground
     const SIZE = Math.max(64, Math.round(768 * (clouds.shadowResolution || 1.0)));
     const rowsPerStrip = CASCADES.map(cascade => Math.ceil(SIZE / cascade.strips));
+    //Fixed at load, from the tags: clouds that come down below it later lose the part under it.
     const planeHeight = clouds.coverage > 0.0 ? clouds.startHeight * SPECIES_BASE_FRACTIONS[0] : clouds.midHeight;
     const groundMap = configure(new THREE.StorageArrayTexture(SIZE, SIZE, 2), THREE.RepeatWrapping);
     const G = {

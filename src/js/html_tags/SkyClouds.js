@@ -21,6 +21,9 @@ StarrySky.DefaultData.skyCloud = {
   //0 stratus, 0.25 stratocumulus, 0.5 cumulus, 0.75 congestus, 1 cumulonimbus --
   //the same scale as the-cloud-factory's low deck.
   type: 0.5,
+  //How thick the low clouds are, times a cumulus. Not a tag: weather sets it while the sky
+  //runs, for a closed grey layer is far thinner stuff than a heap. WebGPU only.
+  density: 1.0,
   //The condensation level, where cumulus bases sit; each species' own base and
   //depth come from the meteorology relative to it (cloud-density.glsl).
   startHeight: 1000.0,

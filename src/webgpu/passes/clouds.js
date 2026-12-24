@@ -7,9 +7,12 @@
 //  merge     those, with the rest of the march map carried along by wind and camera
 //  resolve   the full size map, blended into its reprojected history
 //The dome, sun and moon all read the result from cloudMap.
+//
+//Cover, type, heights and wind are read from data.skyCloud every frame, so weather can change
+//them. A deck that is only sometimes there needs some cover in its tag, or it is not built.
 import * as THREE from 'three/webgpu';
 import {Fn, If, float, int, ivec2, uvec2, vec2, vec3, vec4, globalId, storage, texture, textureStore, uniform} from 'three/tsl';
-import {createCloudUniforms, createCloudDensity, speciesValue, wrapNoiseOffset, SPECIES_BASE_FRACTIONS, SPECIES_DEPTHS, MID_CLOUD_DEPTHS} from '../nodes/cloud-density.js';
+import {createCloudUniforms, updateCloudUniforms, createCloudDensity, speciesValue, wrapNoiseOffset, SPECIES_BASE_FRACTIONS, SPECIES_DEPTHS, MID_CLOUD_DEPTHS} from '../nodes/cloud-density.js';
 import {createCloudMarch, mapDirection, mergeAt, resolveAt} from '../nodes/cloud-march.js';
 import {CloudShadows} from './cloud-shadows.js';
 import {skyContext} from '../context.js';
@@ -83,8 +86,6 @@ export class CloudRenderer {
     this.invalidateHistory = () => { reset = true; };
 
     const ground = data.skyLighting.groundColor;
-    const lowBase = clouds.startHeight * speciesValue(SPECIES_BASE_FRACTIONS, clouds.type);
-    const lowTop = Math.min(lowBase + speciesValue(SPECIES_DEPTHS, clouds.type), clouds.endHeight);
     const ambientBuffer = new THREE.StorageBufferAttribute(new Float32Array(12), 4);
     const M = {
       steps: uniform(clouds.numberOfRayMarchSteps + 0.0),
@@ -97,10 +98,16 @@ export class CloudRenderer {
       viewForward: uniform(new THREE.Vector3()), viewCosHalfAngle: uniform(-2.0),
       //Camera motion minus wind motion since last frame, sky frame, meters
       shift: uniform(new THREE.Vector3()),
-      lowHeight: uniform(0.5 * (lowBase + Math.max(lowTop, lowBase))),
-      midHeight: uniform(clouds.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + clouds.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]))),
-      midSplit: uniform(clouds.midCoverage > 0.0 ? clouds.midHeight : 1e9),
+      lowHeight: uniform(0.0), midHeight: uniform(0.0), midSplit: uniform(0.0),
       historyBlend: uniform(1.0)
+    };
+    //The height each deck moves at
+    const setHeights = function(){
+      const lowBase = clouds.startHeight * speciesValue(SPECIES_BASE_FRACTIONS, clouds.type);
+      const lowTop = Math.min(lowBase + speciesValue(SPECIES_DEPTHS, clouds.type), clouds.endHeight);
+      M.lowHeight.value = 0.5 * (lowBase + Math.max(lowTop, lowBase));
+      M.midHeight.value = clouds.midHeight + 0.5 * (MID_CLOUD_DEPTHS[0] + clouds.midType * (MID_CLOUD_DEPTHS[1] - MID_CLOUD_DEPTHS[0]));
+      M.midSplit.value = clouds.midCoverage > 0.0 ? clouds.midHeight : 1e9;
     };
     //One fixed tile of noise, which the march walks through time itself.
     const blueNoise = texture(assetManager.images.blueNoiseImages[0] || new THREE.DataTexture(new Uint8Array(4), 1, 1));
@@ -201,7 +208,10 @@ export class CloudRenderer {
     };
 
     const previousCamera = new THREE.Vector2();
-    let previousCloudTime = 0.0, previousTick = 0.0, smoothedStep = 1000.0 / 60.0, cloudClock = 0.0;
+    //How far the wind has carried the clouds. Added up step by step, so a change of wind turns
+    //the clouds and does not throw them across the sky.
+    const drift = clouds.velocity.clone().multiplyScalar(clouds.startSeed / 500.0), blown = new THREE.Vector2();
+    let previousTick = 0.0, smoothedStep = 1000.0 / 60.0;
     let frame = 0, index = 0;
 
     this.tick = this.firstTick = function(t){
@@ -217,14 +227,14 @@ export class CloudRenderer {
       const historyUsable = frame > 0 && step > 0.0 && step < HISTORY_MAX_GAP_MS;
       if(historyUsable){
         smoothedStep += (step - smoothedStep) * TIME_SMOOTHING;
-        cloudClock += smoothedStep;
       }
-      const cloudTime = clouds.startSeed + cloudClock;
+      blown.copy(clouds.velocity).multiplyScalar(historyUsable ? smoothedStep / 500.0 : 0.0);
+      drift.add(blown);
+      updateCloudUniforms(C, clouds, historyUsable ? smoothedStep * 0.001 : 0.0);
+      setHeights();
       const camera = skyDirector.globalCameraPosition, x = -camera.z, z = -camera.x;
-      const {velocity} = clouds;
-      C.cloudNoiseOffset.value.set(wrapNoiseOffset(x - velocity.x * cloudTime / 500.0), wrapNoiseOffset(z - velocity.y * cloudTime / 500.0));
-      const windScale = (cloudTime - previousCloudTime) / 500.0;
-      M.shift.value.set((x - previousCamera.x) - velocity.x * windScale, 0.0, (z - previousCamera.y) - velocity.y * windScale);
+      C.cloudNoiseOffset.value.set(wrapNoiseOffset(x - drift.x), wrapNoiseOffset(z - drift.y));
+      M.shift.value.set((x - previousCamera.x) - blown.x, 0.0, (z - previousCamera.y) - blown.y);
 
       const settings = this.amortize;
       const wanted = settings ? settings.side : 1, cycleLength = wanted * wanted;
@@ -259,7 +269,6 @@ export class CloudRenderer {
       this.cloudMap = resolved[index];
       index = 1 - index;
       previousCamera.set(x, z);
-      previousCloudTime = cloudTime;
       previousTick = t;
       ++frame;
     };
