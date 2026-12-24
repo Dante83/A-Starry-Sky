@@ -13,7 +13,7 @@ const HEADER = 16, POINTS = 32, TRACK = 5, STRIDE = HEADER + POINTS * TRACK;
 const BATCH_SECONDS = 300.0, ASK_AHEAD = 60.0;
 const MOST_IN_A_BATCH = 1024;       //MAXIMUM_METEORS in the worker
 
-const MOST_AT_ONCE = 96;
+const MOST_AT_ONCE = 192;
 const ROWS = 56;                    //steps along a ribbon
 //The dome writes depth at 5000, and there the depth buffer cannot tell 4900 from it. Hills
 //nearer than this hide meteors.
@@ -31,7 +31,7 @@ const WAKE_SECONDS = 0.075;         //for the light behind the head to fall to a
 const STREAK_LIGHT = 0.35;
 const STREAK_SECONDS = 0.16;
 const STREAK_PIXELS = 0.65;
-const WAKE_LIFE = 0.8;              //when nothing of it is left to draw
+const WAKE_LIFE = 1.2;              //when nothing of it is left to draw
 const TRAIN_SECONDS = 0.55;         //the same for the green glow a fast, bright one leaves
 const TRAIN_LIFE = [2.5, 16.0];     //when that is gone, for the faintest and the strongest
 const TRAIN_LIGHT = 0.03;           //against the light that left it
@@ -216,7 +216,9 @@ export class MeteorRenderer {
       const passed = y.max(0.0).pow2().div(-4.0).exp().toVar();
       //The soft light beside the wake gathers behind the head, or it would start at a line
       const beside = smoothstep(0.0, 14.0, y.negate()).toVar();
-      const cooling = since.div(-2.0 * WAKE_SECONDS).exp().toVar();
+      //Whatever is left dies away over the second half of its life, never at a line
+      const ending = smoothstep(life.mul(0.5), life, since).oneMinus().toVar();
+      const cooling = since.div(-2.0 * WAKE_SECONDS).exp().mul(ending).toVar();
       const cold = since.div(WAKE_SECONDS * 4.0).clamp(0.0, 1.0).toVar();
       const shreds = mx_noise_float(vec3(given.mul(38.0), x.mul(0.22).add(own), since.mul(5.0))).toVar();
       const sway = mx_noise_float(vec3(given.mul(30.0), own, since.mul(3.0).add(9.0))).mul(cold).mul(1.1).toVar();
@@ -226,7 +228,7 @@ export class MeteorRenderer {
       const wake = lit.mul(wx.mul(wx).div(thin.mul(thin).mul(-2.0)).exp()).mul(shreds.sub(0.25).mul(cold).mul(FRAY * 2.0).add(1.0).clamp(0.0, 1.6))
         .add(lit.mul(0.16).mul(wx.mul(wx).div(thin.mul(thin).mul(5.0)).add(1.0).pow(-1.2)).mul(beside)).mul(passed);
 
-      const streak = soft(here).mul(Math.sqrt(STREAK_LIGHT)).mul(since.div(-2.0 * STREAK_SECONDS).exp())
+      const streak = soft(here).mul(Math.sqrt(STREAK_LIGHT)).mul(since.div(-2.0 * STREAK_SECONDS).exp()).mul(ending)
         .mul(x.mul(x).div(-2.0 * STREAK_PIXELS * STREAK_PIXELS).exp()).mul(passed);
 
       //Pieces, falling behind and fading as they are spent
@@ -248,7 +250,7 @@ export class MeteorRenderer {
         .mul(smoothstep(0.0, 4.0, since).mul(0.8).add(0.35)).add(0.9).clamp(0.05, 1.7);
       const body = soft(e).mul(2.0).mul(train).mul(Math.sqrt(TRAIN_LIGHT)).mul(patchy)
         .mul(x.mul(x).div(spread.mul(spread).mul(2.0)).add(1.0).pow(-2.0)).mul(passed)
-        .mul(smoothstep(0.0, 0.3, since)).mul(smoothstep(life.mul(0.5), life, since).oneMinus());
+        .mul(smoothstep(0.0, 0.3, since)).mul(ending);
       const glow = body.mul(since.div(-2.0 * TRAIN_SECONDS).exp());
       const embers = body.mul(EMBERS).mul(train).mul(since.div(life.mul(-0.5)).exp());
 
@@ -342,7 +344,7 @@ export class MeteorRenderer {
       let best = null, most = 0.0;
       falling.forEach(function(m){
         const age = t - m.starts;
-        if(m.magnitude > LIGHTS_FROM || age < 0.0 || age > m.duration + 0.15) return;
+        if(m.magnitude > LIGHTS_FROM || age < 0.0 || age > m.duration + 0.5) return;
         const at = Math.min(age / m.duration, 1.0) * (POINTS - 1), i = Math.min(Math.floor(at), POINTS - 2), k = at - i;
         const f = m.floats, from = m.offset + HEADER + i * TRACK;
         const value = c => f[from + c] + (f[from + TRACK + c] - f[from + c]) * k;
@@ -405,6 +407,11 @@ export class MeteorRenderer {
 
     const afterglow = m => m.train > FAINTEST_TRAIN ? TRAIN_LIFE[0] + (TRAIN_LIFE[1] - TRAIN_LIFE[0]) * m.train * m.train : WAKE_LIFE;
     const lifeOf = m => m.duration + afterglow(m);
+    //How much there is of one to see, roughly: all of it while it burns, then what is left of its trail
+    const missed = function(m, t){
+      const left = 1.0 - Math.max(t - m.starts - m.duration, 0.0) / afterglow(m);
+      return left >= 1.0 ? 1.0 + Math.max(6.5 - m.magnitude, 0.0) : left * left * (m.train > FAINTEST_TRAIN ? m.train : 0.05);
+    };
     //Only when one starts or is over: in between, the shader needs nothing but the time.
     const upload = function(){
       base = now();
@@ -465,8 +472,8 @@ export class MeteorRenderer {
         const m = {starts, duration: f[offset + 1], train: f[offset + 13], breaks: f[offset + 14], own: f[offset] * 7.31 % 1.0, shower: f[offset + 9], magnitude: f[offset + 8], floats: f, offset};
         //One that went by while the page was hidden is gone
         if(t < starts + lifeOf(m)){
-          //With no room left, the oldest gives way: by then it is only a fading train
-          if(falling.length >= MOST_AT_ONCE) falling.shift();
+          //With no room left, whichever would be missed least gives way
+          if(falling.length >= MOST_AT_ONCE) falling.splice(falling.reduce((least, other, i) => missed(other, t) < missed(falling[least], t) ? i : least, 0), 1);
           falling.push(m);
           changed = true;
         }
