@@ -25,9 +25,12 @@ const METEOR_COLOR_STRENGTH = {faint: 0.7, bright: 2.0};
 //sky. Against daylight's white every meteor is a shade of cream.
 const METEOR_WHITE = vec3(1.23, 0.956, 0.76);
 const SHUTTER = 0.022;              //seconds the eye smears the head over: it is a streak, never a dot
-//For the light behind the head to fall to a third. Little ones leave next to none, and are
-//gone in a flick.
-const WAKE_SECONDS = {faint: 0.03, bright: 0.075};
+const WAKE_SECONDS = 0.075;         //for the light behind the head to fall to a third
+//The thin streak along the path just flown, which every meteor draws: part wake, part the eye
+//holding on to what it saw. Its light against the head's, and how long that takes to fall to a third
+const STREAK_LIGHT = 0.35;
+const STREAK_SECONDS = 0.16;
+const STREAK_PIXELS = 0.65;
 const WAKE_LIFE = 0.8;              //when nothing of it is left to draw
 const TRAIN_SECONDS = 0.55;         //the same for the green glow a fast, bright one leaves
 const TRAIN_LIFE = [2.5, 16.0];     //when that is gone, for the faintest and the strongest
@@ -198,8 +201,6 @@ export class MeteorRenderer {
       const beat = uneven(headTime, own).toVar();
       const here = e.mul(uneven(given, own)).toVar(), front = eHead.mul(beat).toVar();
 
-      const wakeSeconds = mix(WAKE_SECONDS.faint, WAKE_SECONDS.bright, smoothstep(1.0, 9.0, e)).toVar();
-
       //The head, smeared back along its path, thin in front and fullest just behind
       const smear = vSpeed.x.mul(SHUTTER).max(0.5).toVar();
       const along = y.negate().clamp(0.0, smear).toVar();
@@ -215,8 +216,8 @@ export class MeteorRenderer {
       const passed = y.max(0.0).pow2().div(-4.0).exp().toVar();
       //The soft light beside the wake gathers behind the head, or it would start at a line
       const beside = smoothstep(0.0, 14.0, y.negate()).toVar();
-      const cooling = since.div(wakeSeconds.mul(-2.0)).exp().toVar();
-      const cold = since.div(wakeSeconds.mul(4.0)).clamp(0.0, 1.0).toVar();
+      const cooling = since.div(-2.0 * WAKE_SECONDS).exp().toVar();
+      const cold = since.div(WAKE_SECONDS * 4.0).clamp(0.0, 1.0).toVar();
       const shreds = mx_noise_float(vec3(given.mul(38.0), x.mul(0.22).add(own), since.mul(5.0))).toVar();
       const sway = mx_noise_float(vec3(given.mul(30.0), own, since.mul(3.0).add(9.0))).mul(cold).mul(1.1).toVar();
       const thin = here.max(0.0).sqrt().mul(0.26).add(CORE_PIXELS).min(2.8).mul(mix(1.0, 0.75, cold)).toVar();
@@ -224,6 +225,9 @@ export class MeteorRenderer {
       const lit = soft(here.mul(1.25)).mul(cooling).toVar();
       const wake = lit.mul(wx.mul(wx).div(thin.mul(thin).mul(-2.0)).exp()).mul(shreds.sub(0.25).mul(cold).mul(FRAY * 2.0).add(1.0).clamp(0.0, 1.6))
         .add(lit.mul(0.16).mul(wx.mul(wx).div(thin.mul(thin).mul(5.0)).add(1.0).pow(-1.2)).mul(beside)).mul(passed);
+
+      const streak = soft(here).mul(Math.sqrt(STREAK_LIGHT)).mul(since.div(-2.0 * STREAK_SECONDS).exp())
+        .mul(x.mul(x).div(-2.0 * STREAK_PIXELS * STREAK_PIXELS).exp()).mul(passed);
 
       //Pieces, falling behind and fading as they are spent
       const apart = headTime.sub(vLife.z).toVar();
@@ -248,13 +252,12 @@ export class MeteorRenderer {
       const glow = body.mul(since.div(-2.0 * TRAIN_SECONDS).exp());
       const embers = body.mul(EMBERS).mul(train).mul(since.div(life.mul(-0.5)).exp());
 
-      const wakeBloom = smoothstep(1.5, 12.0, here).mul(WAKE_BLOOM).mul(since.div(wakeSeconds.negate()).exp()).mul(x.mul(x).div(-2.0 * 6.0 * 6.0).exp()).mul(beside);
+      const wakeBloom = smoothstep(1.5, 12.0, here).mul(WAKE_BLOOM).mul(since.div(-WAKE_SECONDS).exp()).mul(x.mul(x).div(-2.0 * 6.0 * 6.0).exp()).mul(beside);
 
-      const light = tint(vLight.xyz, e).mul(sRGBToLinear(vec3(max(wake, 0.0))))
+      const light = tint(vLight.xyz, e).mul(sRGBToLinear(vec3(max(wake, streak))))
         .add(tint(vHead.xyz, eHead).mul(sRGBToLinear(vec3(point.add(pieces)))))
         .add(TRAIN_COLOR.mul(sRGBToLinear(vec3(glow))))
         .add(EMBER_COLOR.mul(sRGBToLinear(vec3(embers))))
-        
         .add(tint(vLight.xyz, e).mul(wakeBloom)).toVar();
       return throughTheAir(light, direction);
     });
