@@ -166,8 +166,9 @@ export function createCloudMarch(A, U, C, D, T, M){
       const depthWeight = float(0.0).toVar(), weightedDepth = float(0.0).toVar();
       const y0 = observerY().toVar();
 
-      //What each light is worth at a cloud, by the horizon the cloud itself sees.
-      const horizonFade = (light, heights) => smoothstep(-0.1, 0.05, light.position.y.add(heights.mul(0.0005 * 2.0 / A.C.radiusOfEarth).sqrt()));
+      //What each light is worth at a cloud, by the horizon the cloud itself sees. Kept narrow, about
+      //what refraction and the width of the sun allow: any wider and low clouds outlast the cirrus.
+      const horizonFade = (light, heights) => smoothstep(-0.02, 0.02, light.position.y.add(heights.mul(0.0005 * 2.0 / A.C.radiusOfEarth).sqrt()));
       const active = variant.map(function(name){
         const light = lights[name];
         const source = light.color.mul(horizonFade(light, D.speciesBase(C.cloudType).add(D.speciesTop(C.cloudType)))).toVar();
