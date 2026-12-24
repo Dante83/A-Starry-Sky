@@ -7,21 +7,21 @@ const texas = {lat: 29.3709, lon: -100.8959, utc: -5};
 //Times were picked by the sun and moon heights the sky itself reports.
 export const scenes = {
   noon:      {...texas, date: '2024-06-10 14:00:00', face: ['sun', 60, 25]},
-  sun10:     {...texas, date: '2024-06-10 18:00:00', face: ['sun', 0, 15]},
-  sunset2:   {...texas, date: '2024-06-10 18:38:00', face: ['sun', 0, 15]},
-  sunset0:   {...texas, date: '2024-06-10 18:48:00', face: ['sun', 0, 15]},
-  antisun0:  {...texas, date: '2024-06-10 18:48:00', face: ['sun', 180, 15]},
-  dusk6:     {...texas, date: '2024-06-10 19:19:00', face: ['sun', 0, 15]},
+  sun10:     {...texas, date: '2024-12-12 17:54:00', face: ['sun', 0, 15]},
+  sunset2:   {...texas, date: '2024-12-12 18:32:00', face: ['sun', 0, 15]},
+  sunset0:   {...texas, date: '2024-12-12 18:42:00', face: ['sun', 0, 15]},
+  antisun0:  {...texas, date: '2024-12-12 18:42:00', face: ['sun', 180, 15]},
+  dusk6:     {...texas, date: '2024-12-12 19:13:00', face: ['sun', 0, 15]},
   night:     {...texas, date: '2024-06-06 00:30:00', look: [190, 40]},
   fullmoon:  {...texas, date: '2024-06-21 23:00:00', face: ['moon', 0, 40]},
   solar:     {...texas, date: '2024-04-08 13:28:00', track: 'sun', fov: 30},
   lunar:     {...texas, date: '2025-03-14 01:58:00', track: 'moon', fov: 30},
-  sundisk:   {...texas, date: '2024-06-10 18:00:00', track: 'sun', fov: 20},
+  sundisk:   {...texas, date: '2024-12-12 17:54:00', track: 'sun', fov: 20},
   moondisk:  {...texas, date: '2024-06-18 22:00:00', track: 'moon', fov: 12},
   halos:     {...texas, date: '2024-06-10 16:40:00', track: 'sun', halos: 1},
-  aurora:    {lat: 69.6, lon: 18.9, utc: 1, date: '2024-06-11 23:00:00', look: [0, 45], aurora: 6},
+  aurora:    {lat: 69.6, lon: 18.9, utc: 1, date: '2024-12-11 23:00:00', look: [0, 45], aurora: 6},
   cumulus:   {...texas, date: '2024-06-10 16:00:00', look: [90, 18], clouds: {coverage: 40, type: 0.55}},
-  cloudset:  {...texas, date: '2024-06-10 18:38:00', face: ['sun', 0, 15], clouds: {coverage: 40, type: 0.55}},
+  cloudset:  {...texas, date: '2024-12-12 18:32:00', face: ['sun', 0, 15], clouds: {coverage: 40, type: 0.55}},
   overcast:  {...texas, date: '2024-06-10 14:00:00', look: [180, 25], clouds: {coverage: 75, type: 0.2, mid: 40}},
   storm:     {...texas, date: '2024-06-10 17:00:00', look: [60, 15], clouds: {coverage: 20, type: 1.0}},
   //meteors: rate, seed, and which one to stop at when it is at its brightest: 0 is the brightest
@@ -38,7 +38,7 @@ export const scenes = {
   lyrid:     {lat: 35, lon: -105, utc: -7, date: '2023-04-23 03:00:00', meteors: {rate: 60, shower: 1, pick: 2}, fov: 40},
   taurid:    {lat: 25, lon: -105, utc: -7, date: '2023-11-05 23:30:00', meteors: {rate: 100, shower: 8, pick: 1}, fov: 40},
   meteorcloud:{lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 0}, fov: 60, clouds: {coverage: 45, type: 0.5}},
-  meteordusk:{lat: 45, lon: -105, utc: -6, date: '2023-08-12 18:42:00', meteors: {rate: 200, shower: 5, pick: 0}, fov: 60},
+  meteordusk:{lat: 45, lon: -105, utc: -6, date: '2023-08-12 20:50:00', meteors: {rate: 200, shower: 5, pick: 0}, fov: 60},
   meteornoon:{lat: 45, lon: -105, utc: -6, date: '2023-08-13 13:00:00', meteors: {rate: 1000, pick: 0}, look: [0, 45]},
   moonclouds:{...texas, date: '2024-06-21 23:00:00', face: ['moon', 40, 30], clouds: {coverage: 35, type: 0.5}}
 };

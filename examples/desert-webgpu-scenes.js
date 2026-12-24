@@ -67,7 +67,7 @@ var SCENES = {
     inner: DESERT + time('2024-04-08 09:00:00', -5, 200) + ADV},
   'lunar-eclipse': {label: 'Lunar Eclipse 2018', group: 'Classic', inner:
     '<sky-location><sky-latitude>-40.9</sky-latitude><sky-longitude>174.9</sky-longitude></sky-location>' +
-    time('2018-01-31 19:00:00', 13, 200) + ADV},
+    time('2018-02-01 00:30:00', 13, 200) + ADV},
   'high-altitude': {label: 'High Altitude', group: 'Classic', inner:
     '<sky-atmospheric-parameters><sky-camera-height>20.0</sky-camera-height></sky-atmospheric-parameters>' +
     DESERT + time(null, 0, 200) + ADV},

@@ -35,7 +35,7 @@ void EMSCRIPTEN_KEEPALIVE setupInterpolators(float latitude, float twiceTheSinOf
 
   //Set up our astronomical values
   skyInterpolator->twiceTheSinOfSolarRadius = twiceTheSinOfSolarRadius;
-  skyInterpolator->sinOfLatitude = -sin(latitude * DEG_2_RAD);
+  skyInterpolator->sinOfLatitude = sin(latitude * DEG_2_RAD);
   skyInterpolator->cosOfLatitude = cos(latitude * DEG_2_RAD);
   skyInterpolator->tanOfLatitude = skyInterpolator->sinOfLatitude / skyInterpolator->cosOfLatitude;
   skyInterpolator->astroPositions_0 = astroPositions_0;
@@ -325,9 +325,9 @@ float SkyInterpolator::rotateAstroObjects(float fractOfFinalPosition){
     float equitorialZ = cosOfDec * sin(interpolatedRA);
     float equitorialY = sin(interpolatedDec);
 
-    //Rotate the object
+    //Rotate the object: x is north, y up and z west, as for the stars
     float term0 = cosLocalSiderealTime * equitorialX + sinLocalSiderealTime * equitorialZ;
-    float x_term = sinOfLatitude * term0 - cosOfLatitude * equitorialY;
+    float x_term = cosOfLatitude * equitorialY - sinOfLatitude * term0;
     float y_term = cosOfLatitude * term0 + sinOfLatitude * equitorialY;
     float z_term = sinLocalSiderealTime * equitorialX - cosLocalSiderealTime * equitorialZ;
 
@@ -366,9 +366,9 @@ void SkyInterpolator::rotateSunAndMoon(float fractOfFinalPosition){
     float equitorialZ = cosOfDec * sin(interpolatedRA);
     float equitorialY = sin(interpolatedDec);
 
-    //Rotate the object
+    //Rotate the object: x is north, y up and z west, as for the stars
     float term0 = cosLocalSiderealTime * equitorialX + sinLocalSiderealTime * equitorialZ;
-    float x_term = sinOfLatitude * term0 - cosOfLatitude * equitorialY;
+    float x_term = cosOfLatitude * equitorialY - sinOfLatitude * term0;
     float y_term = cosOfLatitude * term0 + sinOfLatitude * equitorialY;
     float z_term = sinLocalSiderealTime * equitorialX - cosLocalSiderealTime * equitorialZ;
 
@@ -409,7 +409,7 @@ void SkyInterpolator::getLunarParallacticAngle(float* interpolatedAstroPositions
   float lunarRightAscension = interpolatedAstroPositions[2];
   float lunarDeclination = interpolatedAstroPositions[3];
   float hourAngle = interpolatedLSRT - lunarRightAscension;
-  rotationallyDepedentAstroValues[PARALLACTIC_ANGLE_INDEX] = atan2(sin(hourAngle), tanOfLatitude * cos(lunarDeclination) - sin(lunarDeclination) * cos(hourAngle)) + PI;
+  rotationallyDepedentAstroValues[PARALLACTIC_ANGLE_INDEX] = atan2(sin(hourAngle), sin(lunarDeclination) * cos(hourAngle) - tanOfLatitude * cos(lunarDeclination)) + PI;
 }
 
 void SkyInterpolator::getLunarEclipseState(){

@@ -78,7 +78,7 @@ export class WorldLightingRenderer {
         return select(isMoon, vec2(sharp.b.add(diffuse.a), wide.b.add(wide.a)), vec2(sharp.r.add(diffuse.g), wide.r.add(wide.g)));
       };
       shadowAlong = Fn(function([position, light, isMoon]){
-        //Into the sky's frame, x south, y up, z west
+        //Into the sky's frame, x north, y up, z west
         const d = position.sub(observer).toVar();
         const q = vec3(d.z.negate(), d.y, d.x.negate()).toVar();
         const s = R.mul(2.0).mul(q.y).add(q.dot(q)).toVar();

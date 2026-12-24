@@ -124,7 +124,7 @@ const rayMarch = function(A, U, T, direction, texel){
   const steps = U.steps.mul(2.0).toVar();
   const tStart = raySphereExit(earth, direction.y, earth + 80.0).toVar();
   const span = raySphereExit(earth, direction.y, earth + 640.0).sub(tStart).toVar();
-  const east = vec2(U.poleward.y.negate(), U.poleward.x).toVar();
+  const east = vec2(U.poleward.y, U.poleward.x.negate()).toVar();
   const at = t => vec3(0.0, earth, 0.0).add(direction.mul(t));
   //(u, v, h): km along the arc, km poleward, and the altitude, down the field line.
   const footprint = function(position){

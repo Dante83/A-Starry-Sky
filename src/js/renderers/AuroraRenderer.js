@@ -366,9 +366,7 @@ StarrySky.Renderers.AuroraRenderer = function(skyDirector){
     const southern = Math.sin(latitude) * Math.sin(poleLatitude) + Math.cos(latitude) * Math.cos(poleLatitude) * Math.cos(longitude - poleLongitude) < 0.0;
 
     //Poleward is the initial great circle bearing to that pole, clockwise from
-    //north. The sky frame has x SOUTH, y up and z west: the frame
-    //SkyInterpolator.cpp rotates the sun and moon into (the north celestial pole
-    //lands at x = -cos(latitude)), so north is -x and east is -z.
+    //north. The sky frame has x north, y up and z west, so east is -z.
     const targetLatitude = southern ? -poleLatitude : poleLatitude;
     const targetLongitude = southern ? poleLongitude + Math.PI : poleLongitude;
     const deltaLongitude = targetLongitude - longitude;
@@ -376,7 +374,7 @@ StarrySky.Renderers.AuroraRenderer = function(skyDirector){
       Math.sin(deltaLongitude) * Math.cos(targetLatitude),
       Math.cos(latitude) * Math.sin(targetLatitude) - Math.sin(latitude) * Math.cos(targetLatitude) * Math.cos(deltaLongitude)
     );
-    uniforms.auroraPoleward.value.set(-Math.cos(bearing), -Math.sin(bearing));
+    uniforms.auroraPoleward.value.set(Math.cos(bearing), -Math.sin(bearing));
 
     //The band of arcs overhead, widening with the storm about a fixed centre and
     //surging poleward in a substorm.

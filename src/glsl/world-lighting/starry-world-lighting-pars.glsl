@@ -5,7 +5,7 @@
 //in the sky, and always agree with each other.
 //
 //Everything here is in three's world frame, in meters. The sky works in its own
-//frame (x south, y up, z west, observer at the origin); starryWorldToSky carries a
+//frame (x north, y up, z west, observer at the origin); starryWorldToSky carries a
 //world position into it. The uniforms are shared BY REFERENCE from
 //StarrySky.worldLighting.uniforms -- splice them in, never clone them, or they
 //freeze on the frame they were copied.
