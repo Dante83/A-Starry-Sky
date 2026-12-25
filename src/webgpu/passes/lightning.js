@@ -230,8 +230,8 @@ export class LightningRenderer {
           bolt += how * Math.min(since / RISE, 1.0) * Math.exp(-Math.max(since - RISE, 0.0) / BOLT_FALL);
         }
         if(now.grows > 0.0){
-          //Growing it is faint, and it only gets brighter until the flash, so the two are one flash
-          leader = LEADER[now.kind] * Math.min(age / 0.05, 1.0) * Math.exp(-Math.max(age - now.grows, 0.0) / 0.06);
+          //Growing it is faint, and it holds until the flash is at its height: a dip between would count as one more
+          leader = LEADER[now.kind] * Math.min(age / 0.05, 1.0) * Math.exp(-Math.max(age - now.grows - RISE, 0.0) / 0.06);
           light = Math.max(light, leader);
           glow.grown.value = age < now.grows ? age / now.grows : 9.0;
           if(now.at) glow.at.value.lerpVectors(now.at[0], now.at[1], Math.min(age / now.grows, 1.0) * (age < now.grows ? 1.0 : 0.5));
