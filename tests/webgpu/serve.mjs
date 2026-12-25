@@ -16,6 +16,7 @@ function scriptsOf(file){
   return [...html.matchAll(/<script[^>]*src="\.\.\/[^"]+"[^>]*><\/script>/g)].map(m => m[0]);
 }
 
+//s.arch: an arch to shelter under, that far along z.
 //Islands all round, near and far, to see weather in front of and behind something.
 const LAND = Array.from({length: 26}, function(_, i){
   const angle = i * 2.39996, far = 500 + 165 * i, size = 90 + (i * 53) % 190;
@@ -44,6 +45,7 @@ function page(build, name, query){
       ${skyMarkup(s)}
       <a-entity camera="fov: ${s.fov ?? 80}; far: 10000" position="0 ${s.height ?? 1.6} 0"></a-entity>
       ${query.has('ground') ? '<a-plane rotation="-90 0 0" width="8000" height="8000" color="#a08060"></a-plane><a-sphere position="0 2 -8" radius="1.5" color="#ddd"></a-sphere><a-box position="60 30 -400" width="60" height="60" depth="60" color="#777"></a-box>' : ''}
+      ${s.arch !== undefined ? `<a-entity position="0 0 ${s.arch}"><a-box position="0 3.7 0" width="7" height="0.6" depth="5" color="#8a8378"></a-box><a-box position="-3 1.7 0" width="1" height="3.4" depth="5" color="#8a8378"></a-box><a-box position="3 1.7 0" width="1" height="3.4" depth="5" color="#8a8378"></a-box></a-entity><a-box position="6 0.5 -5" width="1.5" height="1" depth="1.5" color="#735"></a-box><a-plane position="0 0.02 0" rotation="-90 0 0" width="60" height="60" color="#77706a"></a-plane>` : ''}
       ${s.land ? '<a-plane rotation="-90 0 0" width="9600" height="9600" color="#35505c"></a-plane>' + LAND : ''}
     </a-scene></body></html>`;
 }
