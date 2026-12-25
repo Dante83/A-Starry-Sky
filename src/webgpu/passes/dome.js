@@ -48,7 +48,9 @@ export class AtmosphereRenderer {
       return vec4(sRGBToLinear(encoded), 1.0);
     });
 
-    const material = this.atmosphereMaterial = new THREE.MeshBasicNodeMaterial({side: THREE.BackSide, fog: false, toneMapped: false});
+    //No depth of its own, so that the rain can tell the sky from land far off (see rain-shafts.js). It is
+    //centred on the camera, so three draws it first.
+    const material = this.atmosphereMaterial = new THREE.MeshBasicNodeMaterial({side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false});
     material.fragmentNode = color();
     //AssetManager hands late textures over through these names.
     material.uniforms = context.assetUniforms;

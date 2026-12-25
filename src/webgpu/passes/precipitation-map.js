@@ -25,6 +25,8 @@ const THIN = 5.0, THICK = 14.0, CORE = 300.0;
 const SHARE_MIP = 6;
 //No place gets more than this many times the mean: steady rain, showers
 const MOST_STEADY = 3.0, MOST_SHOWER = 14.0;
+//Low cover with none of the middle deck's shafts to be seen above it
+const LOW_COVER = [0.1, 0.4];
 //Rain gives out before the edge of the map
 const EDGE = [0.86, 0.98];
 export const SURVEY_SIZE = 64;
@@ -72,9 +74,12 @@ export class PrecipitationMap {
         });
       };
       If(D.mostCoverage().greaterThan(0.0), () => { column(LOW_SAMPLES, shell.x, shell.y, D.lowDensityCheap, lowDepth, h => h); });
-      //Thin low cloud under a thick sheet does not make the sheet's rain start lower
+      //The middle deck's rain is seen from its own base only where there is little cloud under it. Told
+      //by the cover and not by the column, or the shafts change height from one place to the next.
+      const open = smoothstep(...LOW_COVER, D.lowCoverageHere(xz)).oneMinus();
+      const midStart = mix(shell.x, D.midBase(), open).toVar();
       If(lowDepth.lessThan(THIN), () => { found.assign(0.0); });
-      If(D.mostMidCoverage().greaterThan(0.0), () => { column(MID_SAMPLES, D.midBase(), D.midTop(), D.midDensityCheap, midDepth, () => D.midBase()); });
+      If(D.mostMidCoverage().greaterThan(0.0), () => { column(MID_SAMPLES, D.midBase(), D.midTop(), D.midDensityCheap, midDepth, () => midStart); });
       const depth = lowDepth.add(midDepth).toVar();
       const steady = depth.sub(THIN).div(THICK - THIN).clamp(0.0, 1.0);
       const core = depth.div(CORE).min(1.5);

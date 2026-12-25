@@ -450,7 +450,7 @@ export function createCloudDensity(U){
     lowDensityFull: low.densityFull, lowDensityCheap: low.densityCheap, lowMayHaveDensity: low.mayHaveDensity,
     midDensityFull: mid.densityFull, midDensityCheap: mid.densityCheap, midMayHaveDensity: mid.mayHaveDensity,
     height, localUp, distanceToHeight, speciesBase, speciesTop, shellBase, shellTop, shellOver, clearAhead, shapeScale, stepScale,
-    mostCoverage, mostMidCoverage, tallestType, midCoverageHere,
+    mostCoverage, mostMidCoverage, tallestType, midCoverageHere, lowCoverageHere: xz => lowHere(xz).coverage,
     midBase, midTop, midExtinction
   };
 }

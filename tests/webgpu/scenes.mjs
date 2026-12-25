@@ -32,7 +32,7 @@ export const scenes = {
   cloudburst:{...texas, date: '2024-06-10 17:00:00', look: [60, 8], land: 1, clouds: {coverage: 25, type: 1.0}, weather: {rain: 10, convective: 1, storm: 1, temperature: 28, dewPoint: 21, wind: [4, 6]}},
   steadyrain:{...texas, date: '2024-06-10 14:00:00', look: [180, 8], land: 1, clouds: {coverage: 95, type: 0.2, mid: 60}, weather: {rain: 3, temperature: 12, dewPoint: 11, wind: [2, 3]}},
   virga:     {lat: 34.5, lon: -110, utc: -7, date: '2024-07-10 18:40:00', face: ['sun', 40, 14], land: 1, clouds: {coverage: 0, type: 0.5, mid: 55, midType: 0.8}, weather: {temperature: 35, dewPoint: 5, wind: [3, 3]}},
-  snow:      {lat: 60, lon: 10, utc: 1, date: '2024-01-10 12:00:00', look: [90, 8], land: 1, clouds: {coverage: 60, type: 0.5}, weather: {rain: 1, convective: 0.6, temperature: -4, dewPoint: -5, wind: [2, 2]}},
+  snow:      {lat: 45, lon: 10, utc: 1, date: '2024-02-10 12:00:00', look: [60, 8], land: 1, clouds: {coverage: 60, type: 0.5}, weather: {rain: 1, convective: 0.6, temperature: -4, dewPoint: -5, wind: [2, 2]}},
   //meteors: rate, seed, and which one to stop at when it is at its brightest: 0 is the brightest
   //of that shower in the batch, 1 the next. late is seconds after that. The camera turns to it.
   geminid:   {lat: 33, lon: -105, utc: -7, date: '2023-12-14 01:00:00', meteors: {rate: 20, shower: 11, pick: 0}, fov: 40},

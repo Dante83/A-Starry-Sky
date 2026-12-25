@@ -92,7 +92,7 @@ export class CloudRenderer {
 
     const ground = data.skyLighting.groundColor;
     const ambientBuffer = new THREE.StorageBufferAttribute(new Float32Array(12), 4);
-    this.ambient = ambientBuffer;
+    Object.assign(this, {ambient: ambientBuffer, cloudUniforms: C, cloudDensity: D});
     const M = {
       steps: uniform(clouds.numberOfRayMarchSteps + 0.0),
       groundAlbedo: uniform(new THREE.Vector3(...[ground.red, ground.green, ground.blue].map(c => Math.pow(c / 255.0, 2.2)))),

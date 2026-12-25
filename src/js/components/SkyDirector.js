@@ -246,6 +246,10 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       if(StarrySky.Renderers.MeteorRenderer && self.assetManager.data.skyMeteors){
         self.renderers.meteorRenderer = new StarrySky.Renderers.MeteorRenderer(self);
       }
+      //Nor does the WebGL2 build draw rain.
+      if(StarrySky.Renderers.PrecipitationRenderer && self.renderers.cloudRenderer){
+        self.renderers.precipitationRenderer = new StarrySky.Renderers.PrecipitationRenderer(self);
+      }
 
       //Now set up our auto-exposure system
       self.initializeAutoExposure();
@@ -976,6 +980,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       if(self.renderers.meteorRenderer){
         self.renderers.meteorRenderer.tick(time);
       }
+      if(self.renderers.precipitationRenderer){
+        self.renderers.precipitationRenderer.tick(time);
+      }
 
       self.setupNextTick();
     }
@@ -1009,6 +1016,9 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       self.renderers.moonRenderer.tick(time);
       if(self.renderers.meteorRenderer){
         self.renderers.meteorRenderer.tick(time);
+      }
+      if(self.renderers.precipitationRenderer){
+        self.renderers.precipitationRenderer.tick(time);
       }
       self.renderers.fogRenderer.tick();
     }
