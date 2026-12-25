@@ -16,6 +16,12 @@ function scriptsOf(file){
   return [...html.matchAll(/<script[^>]*src="\.\.\/[^"]+"[^>]*><\/script>/g)].map(m => m[0]);
 }
 
+//Islands all round, near and far, to see weather in front of and behind something.
+const LAND = Array.from({length: 26}, function(_, i){
+  const angle = i * 2.39996, far = 500 + 165 * i, size = 90 + (i * 53) % 190;
+  return `<a-cone position="${far * Math.cos(angle)} ${size * 0.3} ${far * Math.sin(angle)}" radius-bottom="${size * 1.8}" radius-top="${size * 0.35}" height="${size * 0.65}" color="#4d5a3a"></a-cone>`;
+}).join('');
+
 function page(build, name, query){
   const s = {...scenes[name], ...JSON.parse(query.get('extra') || '{}')};
   const seed = `<script>
@@ -34,10 +40,11 @@ function page(build, name, query){
      ${query.has('timing') ? `<script type="module">import {WebGPURenderer} from 'three'; const init = WebGPURenderer.prototype.init;
        WebGPURenderer.prototype.init = function(){ this.backend.trackTimestamp = true; return init.call(this); };</script>` : ''}${scriptsOf('desert-webgpu.html').join('\n')}`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8">${seed}${head}<style>.a-loader-title,.a-enter-vr{display:none!important}</style></head><body>
-    <a-scene light="defaultLightsEnabled: false" xr-mode-ui="enabled: false" shadow="type: pcfsoft" renderer="antialias: false">
+    <a-scene light="defaultLightsEnabled: false" xr-mode-ui="enabled: false" shadow="type: pcfsoft" renderer="antialias: ${!!s.antialias}">
       ${skyMarkup(s)}
       <a-entity camera="fov: ${s.fov ?? 80}; far: 10000" position="0 ${s.height ?? 1.6} 0"></a-entity>
       ${query.has('ground') ? '<a-plane rotation="-90 0 0" width="8000" height="8000" color="#a08060"></a-plane><a-sphere position="0 2 -8" radius="1.5" color="#ddd"></a-sphere><a-box position="60 30 -400" width="60" height="60" depth="60" color="#777"></a-box>' : ''}
+      ${s.land ? '<a-plane rotation="-90 0 0" width="9600" height="9600" color="#35505c"></a-plane>' + LAND : ''}
     </a-scene></body></html>`;
 }
 
