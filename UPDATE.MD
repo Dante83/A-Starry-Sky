@@ -1,4 +1,4 @@
-**Unreleased**
+**Version 1.3.2**
 * Split the amortized cloud march's merge into its own small program. The march drops from 15 texture units to 11, so the most any sky shader uses is now 13 (the moon, with everything on) of WebGL2's guaranteed 16. The clouds are unchanged.
 * The README no longer asks for 32 texture units. That stopped being true in 1.3.0, and Chrome on Windows (Direct3D 11) only ever offers 16.
 
