@@ -1,7 +1,7 @@
 **Version 1.3.2**
 * Split the amortized cloud march's merge into its own small program. The march drops from 15 texture units to 11, so the most any sky shader uses is now 13 (the moon, with everything on) of WebGL2's guaranteed 16. The clouds are unchanged.
 
-**Version 1.3.1**
+**Version 1.3.2**
 * A missing `<sky-utc-offset>` now defaults to the longitude's time zone, `round(longitude / 15)`, instead of UTC-7.
 * `<sky-atmosphere-height>` is now read; it was silently ignored.
 * `StarrySky.Methods` getters no longer throw when called before the sky is ready.

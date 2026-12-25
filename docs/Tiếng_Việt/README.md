@@ -45,13 +45,13 @@ Thư viện này được xây dựng cho [A-Frame Web Framework](https://aframe
 
 ## Cài đặt
 
-Sao chép *a-starry-sky.v1.3.1.min.js* và các thư mục *assets* và *wasm* vào dự án của bạn. Thêm các script sau vào HTML của bạn — lưu ý rằng `starry-sky-web-worker.js` **không** được bao gồm ở đây; thay vào đó, nó được tham chiếu trực tiếp trên thẻ `<a-starry-sky>`.
+Sao chép *a-starry-sky.v1.3.2.min.js* và các thư mục *assets* và *wasm* vào dự án của bạn. Thêm các script sau vào HTML của bạn — lưu ý rằng `starry-sky-web-worker.js` **không** được bao gồm ở đây; thay vào đó, nó được tham chiếu trực tiếp trên thẻ `<a-starry-sky>`.
 
 Xây dựng từ mã nguồn: phiên bản nằm trong `src/python/version.txt` (chỉ có `1.3.0`). Chỉnh sửa nó và chạy `python3 src/python/make-combined.py`. Lệnh này sẽ ghi các file `.js`/`.min.js` có kèm phiên bản, ghi đè các bản sao ổn định `.master.js`/`.master.min.js`, và xóa các file của phiên bản trước khỏi `dist/`.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.2.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 

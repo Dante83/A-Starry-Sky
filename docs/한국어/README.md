@@ -45,13 +45,13 @@ A-Starry-Sky는 [A-Frame Web Framework](https://aframe.io/)용 하늘 돔입니�
 
 ## 설치
 
-*a-starry-sky.v1.3.1.min.js* 파일과 *assets* 및 *wasm* 폴더를 프로젝트에 복사하세요. 다음 스크립트를 HTML에 추가하세요 — `starry-sky-web-worker.js`는 여기에 **포함되지 않는다**는 점에 유의하세요. 대신 `<a-starry-sky>` 태그에서 직접 참조합니다.
+*a-starry-sky.v1.3.2.min.js* 파일과 *assets* 및 *wasm* 폴더를 프로젝트에 복사하세요. 다음 스크립트를 HTML에 추가하세요 — `starry-sky-web-worker.js`는 여기에 **포함되지 않는다**는 점에 유의하세요. 대신 `<a-starry-sky>` 태그에서 직접 참조합니다.
 
 소스에서 직접 빌드하는 경우: 버전은 `src/python/version.txt`에 있습니다(내용은 `1.3.0`뿐입니다). 이 파일을 수정한 뒤 `python3 src/python/make-combined.py`를 실행하세요. 그러면 버전이 붙은 `.js`/`.min.js`가 생성되고, 고정 이름의 `.master.js`/`.master.min.js` 사본을 덮어쓰며, `dist/`에서 이전 버전의 파일을 삭제합니다.
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.2.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 

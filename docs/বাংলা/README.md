@@ -45,13 +45,13 @@ A-Starry-Sky হলো [A-Frame Web Framework](https://aframe.io/)-এর জন
 
 ## ইনস্টল করা
 
-*a-starry-sky.v1.3.1.min.js* এবং *assets* ও *wasm* ফোল্ডার আপনার প্রজেক্টে কপি করুন। আপনার HTML-এ নিচের স্ক্রিপ্টগুলো যোগ করুন — লক্ষ্য করুন, `starry-sky-web-worker.js` এখানে **অন্তর্ভুক্ত নয়**; এটি সরাসরি `<a-starry-sky>` ট্যাগে উল্লেখ করা হয়।
+*a-starry-sky.v1.3.2.min.js* এবং *assets* ও *wasm* ফোল্ডার আপনার প্রজেক্টে কপি করুন। আপনার HTML-এ নিচের স্ক্রিপ্টগুলো যোগ করুন — লক্ষ্য করুন, `starry-sky-web-worker.js` এখানে **অন্তর্ভুক্ত নয়**; এটি সরাসরি `<a-starry-sky>` ট্যাগে উল্লেখ করা হয়।
 
 সোর্স থেকে বিল্ড করা: সংস্করণ থাকে `src/python/version.txt`-এ (শুধু `1.3.0`)। এটি সম্পাদনা করে `python3 src/python/make-combined.py` চালান। এতে সংস্করণযুক্ত `.js`/`.min.js` লেখা হয়, স্থির `.master.js`/`.master.min.js` কপিগুলো ওভাররাইট হয়, এবং `dist/` থেকে আগের সংস্করণের ফাইলগুলো মুছে যায়।
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.2.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 

@@ -45,13 +45,13 @@ A-Starry-Sky 是一个用于 [A-Frame Web Framework](https://aframe.io/) 的天�
 
 ## 安装
 
-将 *a-starry-sky.v1.3.1.min.js* 以及 *assets* 和 *wasm* 文件夹复制到你的项目中。然后将以下脚本添加到你的 HTML 中——注意，`starry-sky-web-worker.js` **不**包含在此处；它是直接在 `<a-starry-sky>` 标签上引用的。
+将 *a-starry-sky.v1.3.2.min.js* 以及 *assets* 和 *wasm* 文件夹复制到你的项目中。然后将以下脚本添加到你的 HTML 中——注意，`starry-sky-web-worker.js` **不**包含在此处；它是直接在 `<a-starry-sky>` 标签上引用的。
 
 从源码构建：版本号位于 `src/python/version.txt`（内容仅为 `1.3.0`）。编辑该文件后运行 `python3 src/python/make-combined.py`。这会生成带版本号的 `.js`/`.min.js` 文件，覆盖稳定版的 `.master.js`/`.master.min.js` 副本，并删除 `dist/` 中上一版本的文件。
 
 ```html
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.1.min.js"></script>
+<script src="{PATH_TO_JS_FOLDER}/a-starry-sky.v1.3.2.min.js"></script>
 <script src="{PATH_TO_JS_FOLDER}/wasm/interpolation-engine.js"></script>
 ```
 
