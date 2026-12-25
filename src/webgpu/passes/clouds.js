@@ -16,6 +16,7 @@ import {createCloudUniforms, updateCloudUniforms, createCloudDensity, speciesVal
 import {createCloudMarch, mapDirection, mergeAt, resolveAt} from '../nodes/cloud-march.js';
 import {CloudShadows} from './cloud-shadows.js';
 import {PrecipitationMap} from './precipitation-map.js';
+import {rainAround} from '../nodes/rain-around.js';
 import {skyContext} from '../context.js';
 
 const TAA_BLEND = 0.30;
@@ -93,6 +94,8 @@ export class CloudRenderer {
     const ground = data.skyLighting.groundColor;
     const ambientBuffer = new THREE.StorageBufferAttribute(new Float32Array(12), 4);
     Object.assign(this, {ambient: ambientBuffer, cloudUniforms: C, cloudDensity: D});
+    const around = rainAround(skyDirector);
+    around.follow(precipitation, ambientBuffer);
     const M = {
       steps: uniform(clouds.numberOfRayMarchSteps + 0.0),
       groundAlbedo: uniform(new THREE.Vector3(...[ground.red, ground.green, ground.blue].map(c => Math.pow(c / 255.0, 2.2)))),
@@ -264,6 +267,7 @@ export class CloudRenderer {
 
       shadows.tick();
       precipitation.tick();
+      around.tick(t);
       const variant = selectVariant();
       renderer.compute(ambientPasses[index]);
       if(frame % TINT_INTERVAL === 0) readTint();

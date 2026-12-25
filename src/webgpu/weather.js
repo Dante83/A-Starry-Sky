@@ -16,6 +16,9 @@ export const skyWeather = data => data.skyWeather = data.skyWeather || {
   //C at the ground. Under about 2 it snows; the gap between the two dries rain out on its way down.
   temperature: 15.0,
   dewPoint: 10.0,
+  //0 .. 1, how much of the rain is to be seen from outside, as shafts under distant clouds. Off, rain only
+  //comes and goes with the cloud overhead (David, 2026-12-25: you should not see it coming at you)
+  shafts: 0.0,
   //0 .. 1, how readily tall heaps over dry air trail rain that never lands
   virga: 0.0,
   //0 .. 1, how much of a thunderstorm this is
@@ -77,7 +80,7 @@ export function createWeather(data){
     return Math.min(rate, MOST);
   };
   const mostVirga = function(){
-    if(!(clouds.coverage > 0.0 && settings.virga > 0.0)) return 0.0;
+    if(!(clouds.coverage > 0.0 && settings.virga > 0.0 && settings.shafts > 0.0)) return 0.0;
     const damp = THREE.MathUtils.smoothstep(landing(1.0, 0), ...VIRGA_LANDS);
     return VIRGA_MOST * settings.virga * (1.0 - damp);
   };

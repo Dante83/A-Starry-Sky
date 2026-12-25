@@ -26,7 +26,7 @@ export class PrecipitationRenderer {
     const air = createRainAir({A, U, T, C, D, precipitation, ambient: clouds.ambient, groundShadow: clouds.groundShadow});
     const S = createSkyNodes(A, U, T);
     const depth = viewportDepthTexture();
-    const underfoot = uniform(0.0);
+    const underfoot = uniform(0.0), shown = uniform(0.0);
 
     //Furthest first: they are laid out round the observer, so the order never changes
     const centres = [];
@@ -74,7 +74,7 @@ export class PrecipitationRenderer {
       If(somethingThere, () => { end.assign(end.min(solid)); });
       If(end.lessThanEqual(start), () => { Discard(); });
       const jitter = blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r;
-      const rain = air.alongRay(direction, start, end, STEPS, jitter).toVar();
+      const rain = air.alongRay(direction, start, end, STEPS, jitter).mul(shown).toVar();
       If(rain.a.lessThan(0.001), () => { Discard(); });
       const light = skyToneMap(rain.rgb.div(rain.a)).mul(rain.a).toVar(), hides = rain.a.toVar();
       //What is behind has been tonemapped by now, and there a little shade on a bright sky is far too dark.
@@ -103,7 +103,8 @@ export class PrecipitationRenderer {
         skyDirector.scene.add(mesh);
       }
       underfoot.value = Math.max(skyDirector.globalCameraPosition.y, 0.0) + 60.0;
-      mesh.visible = precipitation.wet;
+      shown.value = precipitation.weather.settings.shafts;
+      mesh.visible = precipitation.wet && shown.value > 0.0;
     };
   }
 }

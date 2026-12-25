@@ -5,6 +5,7 @@ import {METERS_TO_KM, sRGBToLinear, linearTosRGB} from '../nodes/atmosphere-func
 import {createSkyNodes} from '../nodes/sky.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 import {added, faded} from '../nodes/body-quad.js';
+import {rainAround} from '../nodes/rain-around.js';
 import {skyContext} from '../context.js';
 
 //The GLSL reads its dither with the origin at the bottom left, WebGPU counts from the top.
@@ -40,6 +41,7 @@ export class AtmosphereRenderer {
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
         sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb));
+        sky.assign(rainAround(skyDirector).behindSky(sky, direction.y));
       }
       const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0)).clamp(0.0, 1.0).toVar();
       sunQuad.composite(encoded, direction, true, added);
