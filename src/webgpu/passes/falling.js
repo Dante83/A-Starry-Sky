@@ -2,12 +2,17 @@
 //and flakes that wrap round it, a thick one close by and a wide one for the distance, placed by the
 //vertex stage from the time alone, in real seconds however fast the sky runs. Drawn into the scene
 //with ordinary depth, and only where the sky is open above: see shelter.js.
+//
+//Water has no colour of its own. A drop is a lens that shows what is behind it upside down, and the
+//sky with it, so drops and splashes here bend a copy of the picture so far. Snow is lit like the
+//white thing it is, from above.
 import * as THREE from 'three/webgpu';
-import {Fn, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cross, float, hash, mix, positionGeometry, screenSize, select, smoothstep, uniform, varyingProperty, vec2, vec3, vec4} from 'three/tsl';
+import {Fn, If, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cross, float, hash, mix, positionGeometry, screenSize, screenUV, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, viewportSharedTexture} from 'three/tsl';
 import {fallSpeed, medianDrop, SNOW_SPEED} from '../rain-physics.js';
 import {rainAround} from '../nodes/rain-around.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 import {Shelter} from './shelter.js';
+import {Flakes, TILES} from './flakes.js';
 
 const NEAR_COUNT = 40000, FAR_COUNT = 36000;
 //Meters across and high, and how much wider the far box is. The travel of the wind and of the fall
@@ -24,11 +29,16 @@ const DROP = 0.002, FAR_DROP = 0.008, FLAKE = 0.011, STREAK_SECONDS = 0.045;
 const THINNEST = 0.9;
 //Wind near the ground, against wind at 10 m
 const NEAR_GROUND = 0.5;
-const BRIGHTER = 1.5, RAIN_ALPHA = 0.6, SNOW_ALPHA = 0.95;
+const RAIN_ALPHA = 0.9, SNOW_ALPHA = 1.0;
+//A little over what the light there would give, or grey rain on grey land could not be seen
+const BRIGHTER = 1.35, SNOW_BRIGHTER = 1.25;
+//As a camera would see it, focused this many meters off: what is close is soft. Radians of blur far too close.
+const FOCUS = 5.0, BLUR = 0.0016;
 //Splashes: how many at once and over how many meters, seconds each lasts, droplets in each, their half
 //width and how fast they leave, meters a second up and out. The ring they leave spreads this far.
-const SPLASHES = 9000, SPLASH_BOX = 22.0, SPLASH_SECONDS = 0.28, DROPLETS = 6, DROPLET = 0.0032, UP = [0.7, 1.8], OUT = [0.15, 0.7], RING = 0.045;
-const SPLASH_ALPHA = 1.0;
+const SPLASHES = 7000, SPLASH_BOX = 22.0, SPLASH_SECONDS = 0.28, DROPLETS = 6, DROPLET = 0.0032, UP = [0.7, 1.8], OUT = [0.15, 0.7], RING = 0.06;
+//The crown of water it throws up: meters across and high, its share of the splash's life, and pieces round it
+const CROWN = 0.02, CROWN_HIGH = 0.026, CROWN_LIFE = 0.5, CROWN_SIDES = 24;
 const GRAVITY = 9.81;
 
 export class FallingRenderer {
@@ -49,6 +59,13 @@ export class FallingRenderer {
       return mesh;
     };
 
+    const blurAt = distance => float(FOCUS).div(distance.max(0.2)).sub(1.0).max(0.0).mul(BLUR).mul(distance);
+    const picture = viewportSharedTexture();
+    //The picture behind, looked at through water that bends it this way, in halves of the screen
+    const through = bend => picture.sample(screenUV.add(bend).clamp(0.002, 0.998)).rgb;
+    const skyTone = () => skyToneMap(around.sky.mul(BRIGHTER));
+    const flakes = new Flakes(skyDirector.renderer), ice = texture(flakes.texture);
+
     const COUNT = NEAR_COUNT + FAR_COUNT;
     const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2, 2));
     const place = new Float32Array(COUNT * 4), kind = new Float32Array(COUNT * 4), layer = new Float32Array(COUNT);
@@ -64,7 +81,7 @@ export class FallingRenderer {
     geometry.setAttribute('layer', new THREE.InstancedBufferAttribute(layer, 1));
     geometry.instanceCount = COUNT;
 
-    const vAt = varyingProperty('vec2', 'dropAt'), vLook = varyingProperty('vec4', 'dropLook'), vKind = varyingProperty('vec2', 'dropKind');
+    const vAt = varyingProperty('vec2', 'dropAt'), vLook = varyingProperty('vec4', 'dropLook'), vKind = varyingProperty('vec4', 'dropKind'), vUp = varyingProperty('vec3', 'dropUp');
     const material = createMaterial();
     material.vertexNode = Fn(function(){
       const p = attribute('place', 'vec4'), k = attribute('kind', 'vec4'), far = attribute('layer', 'float');
@@ -83,39 +100,74 @@ export class FallingRenderer {
       const side = cross(along, towards).toVar();
       side.divAssign(side.length().max(1e-3));
       const up = select(isFlake, cross(towards, side), along);
-      const width = select(isFlake, k.w.mul(0.8).add(0.6).mul(FLAKE), mix(DROP, FAR_DROP, far)).toVar(), shown = width.max(pixelAt(distance).mul(THINNEST)).toVar();
+      //Most drops are small, and a few are not
+      const size = select(isFlake, k.w.mul(0.8).add(0.6), k.w.mul(k.w).mul(1.3).add(0.5)).toVar();
+      const width = size.mul(select(isFlake, float(FLAKE), mix(DROP, FAR_DROP, far))).toVar(), soft = blurAt(distance).toVar();
+      const shown = width.max(pixelAt(distance).mul(THINNEST)).add(soft).toVar();
       //Flakes tumble, and are thin seen from the edge
-      const length = select(isFlake, shown.mul(turn.mul(2.0).cos().abs().mul(0.45).add(0.55)), U.streak.mul(speed));
+      const length = select(isFlake, shown.mul(turn.mul(2.0).cos().abs().mul(0.45).add(0.55)), U.streak.mul(speed).mul(k.z.mul(0.7).add(0.65)));
       const falls = p.w.lessThan(share).select(1.0, 0.0);
       const corner = q.add(side.mul(positionGeometry.x.mul(shown))).add(up.mul(positionGeometry.y.mul(length))).mul(falls);
       const near = mix(smoothstep(0.4, 1.2, distance), smoothstep(BOX * 0.2, BOX * 0.45, distance), far);
       const gone = smoothstep(wider.mul(BOX * 0.3), wider.mul(BOX * 0.5), distance).oneMinus();
       const alpha = near.mul(gone).mul(width.div(shown).sqrt()).mul(select(isFlake, float(SNOW_ALPHA), float(RAIN_ALPHA))).mul(shelter.open(q));
       vAt.assign(positionGeometry.xy);
-      vKind.assign(vec2(select(isFlake, 1.0, 0.0), k.w));
-      vLook.assign(vec4(skyToneMap(around.sky.mul(BRIGHTER)), alpha));
+      //z is how it is turned in its own plane, w how out of focus, in mips
+      vKind.assign(vec4(select(isFlake, 1.0, 0.0), k.w, turn.mul(0.5), soft.div(width).add(1.0).log2().mul(3.0)));
+      vLook.assign(vec4(skyToneMap(around.sky.mul(select(isFlake, float(SNOW_BRIGHTER), float(BRIGHTER)))), alpha));
+      //How far up each way across the picture of a flake points: along x, along y, and towards us
+      vUp.assign(vec3(side.y, up.y, towards.y.negate()));
       //Those not falling are all in one point
       return onScreen(corner);
     })();
     material.fragmentNode = Fn(function(){
-      //Drops wobble as they fall, which leaves a streak uneven along its length (Garg and Nayar 2006)
-      const wobble = vAt.y.mul(vKind.y.mul(9.0).add(7.0)).add(vKind.y.mul(40.0)).sin().mul(0.25).add(0.75);
-      const streak = smoothstep(0.0, 0.8, vAt.x.abs().oneMinus()).mul(smoothstep(0.0, 0.5, vAt.y.abs().oneMinus())).mul(wobble);
-      //Flakes are clumps, not discs
-      const angle = vAt.y.atan(vAt.x), clump = angle.mul(3.0).add(vKind.y.mul(20.0)).sin().mul(0.13).add(angle.mul(5.0).add(vKind.y.mul(50.0)).sin().mul(0.1));
-      const flake = smoothstep(0.35, 0.95, vAt.length().add(clump)).oneMinus();
-      const alpha = mix(streak, flake, vKind.x).mul(vLook.a).toVar();
-      return vec4(vLook.rgb.mul(alpha), alpha);
+      const color = vec3(0.0).toVar(), alpha = float(0.0).toVar();
+      If(vKind.x.lessThan(0.5), function(){
+        const x = vAt.x, seed = vKind.y.mul(40.0);
+        //Drops wobble as they fall, which leaves a streak uneven along its length (Garg and Nayar 2006)
+        const wobble = vAt.y.mul(seed.mul(0.3).add(6.0)).add(seed).sin().mul(vAt.y.mul(17.0).sub(seed).sin()).mul(0.3).add(0.8);
+        alpha.assign(x.mul(x).mul(-3.5).exp().sub(0.03).max(0.0).mul(smoothstep(0.0, 0.7, vAt.y.abs().oneMinus())).mul(wobble));
+        //Falling past, it smears what it shows from top to bottom
+        const across = x.mul(-0.2);
+        const behind = through(vec2(across, -0.2)).add(through(vec2(across, 0.12))).mul(0.5);
+        const glint = x.sub(0.25).mul(4.0).pow2().negate().exp().mul(0.35);
+        color.assign(mix(behind, vLook.rgb, x.mul(x).mul(0.4).add(0.4)).add(vLook.rgb.mul(glint)));
+      }).Else(function(){
+        const c = vKind.z.cos().toVar(), d = vKind.z.sin().toVar();
+        const turned = vec2(vAt.x.mul(c).sub(vAt.y.mul(d)), vAt.x.mul(d).add(vAt.y.mul(c))).toVar();
+        const which = vKind.y.mul(TILES * TILES * 7.0).floor().mod(TILES * TILES), tile = vec2(which.mod(TILES), which.div(TILES).floor());
+        const at = tile.add(turned.mul(0.49).add(0.5).clamp(0.01, 0.99)).div(TILES);
+        const sharp = ice.sample(at).toVar(), blurred = ice.sample(at).level(vKind.w.add(2.0));
+        const there = mix(sharp, blurred, smoothstep(0.3, 1.5, vKind.w)).toVar();
+        const n = there.xy.mul(2.0).sub(1.0).toVar();
+        const facing = vec3(n.x.mul(c).add(n.y.mul(d)), n.y.mul(c).sub(n.x.mul(d)), n.dot(n).oneMinus().max(0.0).sqrt());
+        //Lit by the sky above and a little by the land below, dim deep in the clump. Ice lets much of it through.
+        const lit = facing.dot(vUp).mul(0.45).add(0.75).mul(there.z.mul(0.7).add(0.5));
+        color.assign(vLook.rgb.mul(lit));
+        //Small in the picture, the lace fills in
+        alpha.assign(there.a.mul(1.5).min(1.0).mul(smoothstep(0.85, 1.0, vAt.length()).oneMinus()));
+      });
+      alpha.mulAssign(vLook.a);
+      return vec4(color.mul(alpha), alpha);
     })();
     const falling = createMesh(geometry, material);
 
-    //Each splash: droplets thrown up on their own arcs, and a flat ring that spreads. part is 0 for the ring.
-    const quad = new THREE.PlaneGeometry(2, 2), parts = DROPLETS + 1;
-    const corners = new Float32Array(parts * 4 * 3), part = new Float32Array(parts * 4), index = [];
+    //Each splash: a crown of water that opens and falls back, droplets thrown up on their own arcs, and a
+    //ripple. part is -1 for the crown, 0 for the ripple, and then the droplets.
+    const quad = new THREE.PlaneGeometry(2, 2), parts = DROPLETS + 1, ROUND = CROWN_SIDES + 1;
+    const corners = new Float32Array((parts * 4 + ROUND * 2) * 3), part = new Float32Array(parts * 4 + ROUND * 2), index = [];
     for(let i = 0; i < parts; ++i){
       corners.set(quad.attributes.position.array, i * 12);
       part.fill(i, i * 4, i * 4 + 4);
       quad.index.array.forEach(v => { index.push(v + i * 4); });
+    }
+    for(let i = 0; i < ROUND; ++i){
+      const v = parts * 4 + i * 2, angle = i / CROWN_SIDES * 2.0 * Math.PI;
+      //x and z the way out, y 0 at the ground and 1 at the rim, some points higher than others
+      const high = 0.75 + 0.2 * Math.cos(angle * 8.0) + 0.15 * Math.sin(angle * 3.0 + 1.0);
+      corners.set([Math.cos(angle), 0, Math.sin(angle), Math.cos(angle), high, Math.sin(angle)], v * 3);
+      part.fill(-1, v, v + 2);
+      if(i < CROWN_SIDES) index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
     }
     const splashGeometry = new THREE.InstancedBufferGeometry();
     splashGeometry.setAttribute('position', new THREE.BufferAttribute(corners, 3));
@@ -125,7 +177,7 @@ export class FallingRenderer {
     for(let i = 0; i < SPLASHES; ++i){ seed[i * 2] = i; seed[i * 2 + 1] = Math.random(); }
     splashGeometry.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 2));
     splashGeometry.instanceCount = SPLASHES;
-    const vRing = varyingProperty('float', 'splashRing');
+    const vPart = varyingProperty('vec4', 'splashPart'), vOut = varyingProperty('vec3', 'splashOut');
     const splashMaterial = createMaterial();
     splashMaterial.vertexNode = Fn(function(){
       const seed = attribute('seed', 'vec2'), part = attribute('part', 'float');
@@ -141,23 +193,50 @@ export class FallingRenderer {
       const out = vec2(way.cos(), way.sin()).mul(seconds.mul(mix(OUT[0], OUT[1], luck(part.add(9.0)))));
       const at = land.xyz.add(vec3(out.x, rise, out.y).mul(select(isRing, 0.0, 1.0))).toVar();
       const towards = at.div(at.length().max(1e-3)).toVar(), side = cross(vec3(0.0, 1.0, 0.0), towards).normalize().toVar(), up = cross(towards, side);
-      const shown = pixelAt(distance).mul(THINNEST).max(DROPLET).toVar(), c = positionGeometry;
+      const shown = pixelAt(distance).mul(THINNEST).max(force.mul(force).mul(0.9).add(0.45).mul(DROPLET)).toVar(), c = positionGeometry;
       const droplet = side.mul(c.x.mul(shown)).add(up.mul(c.y.mul(shown)));
       const ring = vec3(c.x, 0.0, c.y).mul(age.sqrt().mul(RING));
+      //The crown opens, leans outwards, and is gone before the droplets land
+      const isCrown = part.lessThan(-0.5).toVar(), t = age.div(CROWN_LIFE).min(1.0).toVar(), big = luck(5).mul(0.7).add(0.65).toVar();
+      const height = t.mul(t.oneMinus()).mul(4.0).mul(CROWN_HIGH).mul(big).mul(c.y);
+      const wide = t.sqrt().mul(0.65).add(0.35).mul(CROWN).mul(big).add(height.mul(0.5));
+      const crown = vec3(c.x.mul(wide), height, c.z.mul(wide));
       //A little nearer than the ground it lies on
-      const q = at.add(select(isRing, ring, droplet)).mul(0.995).mul(falls);
-      const fade = age.oneMinus().mul(smoothstep(SPLASH_BOX * 0.25, SPLASH_BOX * 0.5, distance).oneMinus()).mul(smoothstep(0.3, 0.8, distance));
-      const alpha = fade.mul(select(isRing, float(0.45), DROPLET / 1.0).mul(select(isRing, float(1.0), shown.reciprocal())).sqrt());
-      vAt.assign(c.xy);
-      vRing.assign(select(isRing, 1.0, 0.0));
-      vLook.assign(vec4(skyToneMap(around.sky.mul(BRIGHTER)), alpha.mul(SPLASH_ALPHA)));
+      const q = select(isCrown, land.xyz.add(crown), at.add(select(isRing, ring, droplet))).mul(0.995).mul(falls);
+      const fade = smoothstep(SPLASH_BOX * 0.25, SPLASH_BOX * 0.5, distance).oneMinus().mul(smoothstep(0.3, 0.8, distance)).toVar();
+      const thin = float(CROWN).div(pixelAt(distance).mul(2.0)).min(1.0);
+      fade.mulAssign(select(isCrown, t.oneMinus().sqrt().mul(thin), select(isRing, age.oneMinus().mul(thin), age.oneMinus().sqrt().mul(float(DROPLET).div(shown).sqrt()))));
+      vAt.assign(select(isCrown, vec2(c.y, 0.0), c.xy));
+      //x which part; y and z the way to us along the ground, for the ripple
+      vPart.assign(vec4(part, towards.x.negate(), towards.z.negate(), 0.0));
+      //How squarely the crown's wall faces us
+      vOut.assign(vec3(c.x, 0.0, c.z));
+      vLook.assign(vec4(skyTone(), fade));
       return onScreen(q);
     })();
     splashMaterial.fragmentNode = Fn(function(){
-      const r = vAt.length().toVar();
-      const ring = smoothstep(0.55, 0.8, r).mul(smoothstep(0.8, 1.0, r).oneMinus()), dot = smoothstep(0.3, 1.0, r).oneMinus();
-      const alpha = mix(dot, ring, vRing).mul(vLook.a).toVar();
-      return vec4(vLook.rgb.mul(alpha), alpha);
+      const color = vec3(0.0).toVar(), alpha = float(0.0).toVar(), r = vAt.length().toVar();
+      If(vPart.x.lessThan(-0.5), function(){
+        //A sheet of water: clear where it faces us, and all sky at its edges and along its thick rim
+        const edge = vOut.x.mul(vPart.y).add(vOut.z.mul(vPart.z)).abs().oneMinus().toVar(), rim = smoothstep(0.55, 0.95, vAt.x);
+        const shine = edge.mul(edge).mul(0.6).add(rim.mul(0.5)).add(0.12).min(1.0).toVar();
+        color.assign(mix(through(vec2(vOut.x.mul(0.06), 0.09)), vLook.rgb, shine));
+        alpha.assign(shine.mul(0.75).add(0.25));
+      }).ElseIf(vPart.x.lessThan(0.5), function(){
+        //A ripple tips the light: bright on the slope that faces the far sky, dark on the other
+        const wave = r.sub(0.72).mul(14.0).toVar(), slope = wave.sin().mul(wave.mul(wave).mul(-0.12).exp());
+        const tip = vAt.x.mul(vPart.y).add(vAt.y.mul(vPart.z)).div(r.max(0.05)).mul(slope).toVar();
+        color.assign(vLook.rgb.mul(select(tip.greaterThan(0.0), 1.0, 0.0)));
+        alpha.assign(tip.abs().mul(0.4).mul(smoothstep(0.9, 1.0, r).oneMinus()));
+      }).Else(function(){
+        //A ball of water: the picture upside down, dark towards the top where it shows the land, a glint of sky
+        const round = smoothstep(0.8, 1.0, r).oneMinus();
+        const glint = vAt.sub(vec2(-0.25, 0.4)).length().mul(3.0).pow2().negate().exp();
+        color.assign(mix(through(vAt.mul(-0.2)), vLook.rgb, vAt.y.mul(-0.3).add(0.45).clamp(0.1, 0.8)).add(vLook.rgb.mul(glint)));
+        alpha.assign(round);
+      });
+      alpha.mulAssign(vLook.a);
+      return vec4(color.mul(alpha), alpha);
     })();
     const splashes = createMesh(splashGeometry, splashMaterial);
     Object.assign(this, {falling, splashes, shelter});
@@ -177,6 +256,7 @@ export class FallingRenderer {
       if(!around.falling) return;
       if(!inScene){
         inScene = true;
+        flakes.bake();
         skyDirector.scene.add(falling, splashes);
       }
       //Sky frame x north, y west, to the world's
