@@ -14,6 +14,8 @@ const ONE_OVER_FOUR_PI = 0.25 / Math.PI;
 const UNDER_CLOUD = 0.2, CLOUD_DIMS = 0.05;
 //Rain falls in streaks, this wide in meters
 const STREAK = 1400.0;
+//Virga thins out between these shares of the way down
+const VIRGA_GONE = [0.1, 0.75];
 const LEVEL = 0.035;
 
 export function createRainAir({A, U, T, C, D, precipitation, ambient, groundShadow}){
@@ -35,7 +37,8 @@ export function createRainAir({A, U, T, C, D, precipitation, ambient, groundShad
       const isMid = select(above.b.greaterThan(W.lowBase.add(W.midBase).mul(0.5)), float(1.0), float(0.0));
       const left = weather.shareLeft(above.r, fallen.div(above.b.max(1.0)), isMid);
       const streak = texture3D(C.cloudBaseNoise, vec3(from.add(C.cloudNoiseOffset), fallen.mul(0.15)).div(STREAK)).level(0).r;
-      const rate = above.r.mul(left).mul(smoothstep(0.25, 0.75, streak).mul(1.3).add(0.35)).mul(smoothstep(-150.0, 50.0, fallen)).toVar();
+      const rate = above.r.mul(left).mul(smoothstep(0.25, 0.75, streak).mul(1.3).add(0.35)).mul(smoothstep(-150.0, 50.0, fallen))
+        .mul(smoothstep(...VIRGA_GONE, fallen.div(above.b.max(1.0))).mul(weather.dryness(weather.wantedAt(C.ahead, from))).oneMinus()).toVar();
       const ice = smoothstep(1.8, 0.0, W.temperature.sub(h.mul(LAPSE)));
       const stops = mix(rate.pow(RAIN_POWER).mul(RAIN_STOPS), rate.pow(SNOW_POWER).mul(SNOW_STOPS), ice).mul(METERS_TO_KM);
       result.assign(vec2(stops, texture(map, uvAt(q.xz)).level(3).a));

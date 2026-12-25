@@ -31,7 +31,7 @@ export const scenes = {
   shower:    {...texas, date: '2024-06-10 17:00:00', look: [60, 8], land: 1, clouds: {coverage: 40, type: 0.75}, weather: {rain: 3, convective: 1, temperature: 26, dewPoint: 18, wind: [3, 5]}},
   cloudburst:{...texas, date: '2024-06-10 17:00:00', look: [60, 8], land: 1, clouds: {coverage: 25, type: 1.0}, weather: {rain: 10, convective: 1, storm: 1, temperature: 28, dewPoint: 21, wind: [4, 6]}},
   steadyrain:{...texas, date: '2024-06-10 14:00:00', look: [180, 8], land: 1, clouds: {coverage: 95, type: 0.2, mid: 60}, weather: {rain: 3, temperature: 12, dewPoint: 11, wind: [2, 3]}},
-  virga:     {lat: 34.5, lon: -110, utc: -7, date: '2024-07-10 18:40:00', face: ['sun', 40, 14], land: 1, clouds: {coverage: 0, type: 0.5, mid: 55, midType: 0.8}, weather: {temperature: 35, dewPoint: 5, wind: [3, 3]}},
+  virga:     {lat: 34.5, lon: -110, utc: -7, date: '2024-07-10 18:40:00', face: ['sun', 40, 14], land: 1, clouds: {coverage: 30, type: 0.6, start: 3000}, weather: {virga: 1, temperature: 35, dewPoint: 5, wind: [3, 3]}},
   snow:      {lat: 45, lon: 10, utc: 1, date: '2024-02-10 12:00:00', look: [60, 8], land: 1, clouds: {coverage: 60, type: 0.5}, weather: {rain: 1, convective: 0.6, temperature: -4, dewPoint: -5, wind: [2, 2]}},
   //meteors: rate, seed, and which one to stop at when it is at its brightest: 0 is the brightest
   //of that shower in the batch, 1 the next. late is seconds after that. The camera turns to it.
@@ -72,7 +72,7 @@ export function skyMarkup(s){
     ${s.halos ? `<sky-halos>${tag('sky-halo-ice-cloud', s.halos)}</sky-halos>` : ''}
     ${s.aurora ? `<sky-aurora>${tag('sky-aurora-activity', s.aurora)}</sky-aurora>` : ''}
     ${c ? `<sky-clouds>${tag('sky-cloud-coverage', c.coverage)}${tag('sky-cloud-type', c.type)}
-      ${tag('sky-cloud-start-seed', 1234567)}${tag('sky-cloud-velocity-x', c.wind ?? 0)}${tag('sky-cloud-velocity-y', 0)}
+      ${tag('sky-cloud-start-height', c.start)}${tag('sky-cloud-start-seed', 1234567)}${tag('sky-cloud-velocity-x', c.wind ?? 0)}${tag('sky-cloud-velocity-y', 0)}
       ${tag('sky-mid-cloud-coverage', c.mid)}${tag('sky-mid-cloud-type', c.midType)}${tag('sky-high-cloud-coverage', c.high)}${tag('sky-high-cloud-type', c.highType)}</sky-clouds>` : ''}
   </a-starry-sky>`;
 }

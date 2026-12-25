@@ -13,7 +13,6 @@
 import * as THREE from 'three/webgpu';
 import {Fn, If, Loop, float, instanceIndex, mix, select, smoothstep, storage, texture, textureStore, uint, uniform, uvec2, vec2, vec3, vec4} from 'three/tsl';
 import {createWeather} from '../weather.js';
-import {aheadAt} from '../nodes/cloud-density.js';
 
 const SIZE = 256;
 //Must divide CLOUD_NOISE_WRAP
@@ -21,6 +20,8 @@ export const MAP_EXTENT = 72000.0;
 const STRIPS = 8, LOW_SAMPLES = 12, MID_SAMPLES = 4;
 //Optical depth, straight up, that starts to rain and that rains freely; and what a heavy core has
 const THIN = 5.0, THICK = 14.0, CORE = 300.0;
+//Optical depth of the heaps that make virga, and how far off they are, in meters
+const VIRGA_CORE = [120.0, 350.0], VIRGA_FROM = [4000.0, 10000.0];
 //The rain is shared out over blocks of about this mip, 18 km
 const SHARE_MIP = 6;
 //No place gets more than this many times the mean: steady rain, showers
@@ -93,16 +94,13 @@ export class PrecipitationMap {
     const leaving = function(xz){
       const uv = inField(xz).toVar();
       const here = texture(columns, uv).level(0).toVar(), around = texture(columns, uv).level(SHARE_MIP).toVar();
-      const wanted = W.aloft.element(0).toVar();
-      If(C.ahead.on.greaterThan(0.5), function(){
-        const {row, next, between} = aheadAt(C.ahead, xz);
-        wanted.assign(mix(W.aloft.element(row), W.aloft.element(next), between));
-      });
+      const wanted = weather.wantedAt(C.ahead, xz);
       const steady = here.r.div(around.r.max(1e-3)).min(MOST_STEADY), shower = here.g.div(around.g.max(1e-5)).min(MOST_SHOWER);
       const rate = wanted.mul(steady.mul(W.convective.oneMinus()).add(shower.mul(W.convective))).toVar();
-      //Dry says the record, but thick cloud over dry air can still let something go
-      const isMid = here.b.greaterThan(W.lowBase.add(W.midBase).mul(0.5));
-      rate.assign(rate.max(here.r.mul(select(isMid, W.virga.y, W.virga.x))));
+      //Dry says the record, but the core of a heap over dry air can still let something go. It is a thing
+      //of the distance: from right under it there is only a smear.
+      const isLow = select(here.b.lessThan(W.lowBase.add(W.midBase).mul(0.5)), float(1.0), float(0.0));
+      rate.assign(rate.max(smoothstep(...VIRGA_CORE, here.a).mul(isLow).mul(smoothstep(...VIRGA_FROM, xz.length())).mul(weather.dryness(wanted)).mul(W.virga)));
       const edge = xz.abs().div(MAP_EXTENT * 0.5).toVar();
       rate.mulAssign(smoothstep(EDGE[0], EDGE[1], edge.x.max(edge.y)).oneMinus());
       return vec3(rate, here.b, here.a);
@@ -114,7 +112,8 @@ export class PrecipitationMap {
       //What lands here left a cloud upwind
       const from = leaving(xz.sub(W.lean.mul(above.y))).toVar();
       const isMid = select(from.y.greaterThan(W.lowBase.add(W.midBase).mul(0.5)), float(1.0), float(0.0));
-      const landing = from.x.mul(weather.shareLeft(from.x, float(1.0), isMid));
+      //Virga never lands
+      const landing = from.x.mul(weather.shareLeft(from.x, float(1.0), isMid)).mul(weather.dryness(weather.wantedAt(C.ahead, xz)).oneMinus());
       textureStore(map, texel, vec4(above.x, landing, above.y, above.z));
     })().compute(SIZE * SIZE);
 

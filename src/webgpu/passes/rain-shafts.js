@@ -6,9 +6,10 @@
 //partway through the frame. So no pass of our own is needed, only that the boxes are drawn after
 //what is solid. What is transparent is not in that copy: rain is marched through it.
 import * as THREE from 'three/webgpu';
-import {Fn, Discard, If, attribute, cameraFar, cameraNear, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, float, max, perspectiveDepthToViewZ, positionGeometry, texture, uniform, varying, varyingProperty, vec2, vec3, vec4, viewportDepthTexture} from 'three/tsl';
+import {Fn, Discard, If, luminance, attribute, cameraFar, cameraNear, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, float, max, perspectiveDepthToViewZ, positionGeometry, texture, uniform, varying, varyingProperty, vec2, vec3, vec4, viewportDepthTexture} from 'three/tsl';
 import {MAP_EXTENT} from './precipitation-map.js';
 import {createRainAir} from '../nodes/weather-air.js';
+import {createSkyNodes} from '../nodes/sky.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 import {blueNoiseAt} from './dome.js';
 import {skyContext} from '../context.js';
@@ -23,6 +24,7 @@ export class PrecipitationRenderer {
     const {A, U, T} = skyContext(skyDirector), clouds = skyDirector.renderers.cloudRenderer;
     const {precipitation, cloudUniforms: C, cloudDensity: D} = clouds, {map, uvAt, W} = precipitation;
     const air = createRainAir({A, U, T, C, D, precipitation, ambient: clouds.ambient, groundShadow: clouds.groundShadow});
+    const S = createSkyNodes(A, U, T);
     const depth = viewportDepthTexture();
     const underfoot = uniform(0.0);
 
@@ -74,7 +76,20 @@ export class PrecipitationRenderer {
       const jitter = blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r;
       const rain = air.alongRay(direction, start, end, STEPS, jitter).toVar();
       If(rain.a.lessThan(0.001), () => { Discard(); });
-      return vec4(skyToneMap(rain.rgb.div(rain.a)).mul(rain.a), rain.a);
+      const light = skyToneMap(rain.rgb.div(rain.a)).mul(rain.a).toVar(), hides = rain.a.toVar();
+      //What is behind has been tonemapped by now, and there a little shade on a bright sky is far too dark.
+      //The sky's own light is known, so mix it with the rain first, and hand over what turns the one
+      //tonemapped sky into the other.
+      If(somethingThere.not(), function(){
+        const uv = S.tableUV(direction, direction.y.mul(-5.0)).toVar(), cloud = S.cloudMap(direction).toVar();
+        const sky = S.sunlitAir(direction, uv).add(S.moonlitAir(direction, uv)).mul(cloud.a.oneMinus()).add(cloud.rgb).toVar();
+        const before = skyToneMap(sky).toVar(), shaded = sky.mul(rain.a.oneMinus()).toVar();
+        If(luminance(before).greaterThan(1e-4), function(){
+          hides.assign(luminance(skyToneMap(shaded)).div(luminance(before)).oneMinus().clamp(0.0, 1.0));
+          light.assign(skyToneMap(shaded.add(rain.rgb)).sub(before.mul(hides.oneMinus())).max(0.0));
+        });
+      });
+      return vec4(light, hides);
     })();
     const mesh = this.mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;

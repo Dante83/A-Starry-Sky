@@ -4,8 +4,8 @@
 //  skyWeather(data)      data.skyWeather, made on first use
 //  createWeather(data)   {W, update()}: the uniforms made from it, and from the clouds
 import * as THREE from 'three/webgpu';
-import {texture, uniform, uniformArray, vec2} from 'three/tsl';
-import {AHEAD_PLACES, AHEAD_STRIDE, SPECIES_BASE_FRACTIONS, speciesValue} from './nodes/cloud-density.js';
+import {If, mix, smoothstep, texture, uniform, uniformArray, vec2} from 'three/tsl';
+import {AHEAD_PLACES, AHEAD_STRIDE, SPECIES_BASE_FRACTIONS, aheadAt, speciesValue} from './nodes/cloud-density.js';
 import {SHARE_STEPS, SNOW_SPEED, fallSpeed, humidity, medianDrop, sharesLeft} from './rain-physics.js';
 
 export const skyWeather = data => data.skyWeather = data.skyWeather || {
@@ -16,6 +16,8 @@ export const skyWeather = data => data.skyWeather = data.skyWeather || {
   //C at the ground. Under about 2 it snows; the gap between the two dries rain out on its way down.
   temperature: 15.0,
   dewPoint: 10.0,
+  //0 .. 1, how readily tall heaps over dry air trail rain that never lands
+  virga: 0.0,
   //0 .. 1, how much of a thunderstorm this is
   storm: 0.0,
   //mm across, 0 for none
@@ -34,8 +36,9 @@ export const skyWeather = data => data.skyWeather = data.skyWeather || {
 const RATES = 16, LEAST = 0.05, MOST = 200.0;
 const SPAN = Math.log(MOST / LEAST);
 const MOST_ALOFT = 6.0;       //times the rain at the ground, however dry the air
-const VIRGA_MOST = 1.2;       //mm/h, from cloud the record says is dry
-const VIRGA_LANDS = 0.03;     //and no more of it than this may land
+//mm/h from heaps the record says are dry, and the share of 1 mm/h that would land when the air is dry
+//enough for all of that and when it is too damp for any. More than nature's, or it could not be seen.
+const VIRGA_MOST = 4.0, VIRGA_LANDS = [0.15, 0.5];
 const MOST_LEAN = 1.2;
 
 export function createWeather(data){
@@ -49,8 +52,9 @@ export function createWeather(data){
     //By row of data.skyCloud.ahead, or all the same without it. mm/h as it leaves the cloud
     aloft: uniformArray(new Array(AHEAD_PLACES).fill(0.0), 'float'),
     convective: uniform(0.0),
-    //mm/h that thick cloud lets go and that never lands: x low deck, y middle
-    virga: uniform(new THREE.Vector2()),
+    //mm/h that the cores of heaps let go and that hardly lands. Not from the middle deck: under a sheet
+    //it has no edges, and looked like dirt on the sky (David, 2026-12-25)
+    virga: uniform(0.0),
     temperature: uniform(15.0),
     //Meters it is carried sideways for each meter it falls, sky frame x and z
     lean: uniform(new THREE.Vector2()),
@@ -72,11 +76,10 @@ export function createWeather(data){
     for(let i = 0; i < 6; ++i) rate = rain / Math.max(landing(rate, 0), 1.0 / MOST_ALOFT);
     return Math.min(rate, MOST);
   };
-  const mostVirga = function(deck, there){
-    if(!there) return 0.0;
-    let rate = 0.0;
-    for(let r = 0.1; r <= VIRGA_MOST && landing(r, deck) < VIRGA_LANDS; r += 0.1) rate = r;
-    return rate;
+  const mostVirga = function(){
+    if(!(clouds.coverage > 0.0 && settings.virga > 0.0)) return 0.0;
+    const damp = THREE.MathUtils.smoothstep(landing(1.0, 0), ...VIRGA_LANDS);
+    return VIRGA_MOST * settings.virga * (1.0 - damp);
   };
 
   const update = function(){
@@ -106,7 +109,7 @@ export function createWeather(data){
       most = Math.max(most, rain);
     }
     W.convective.value = settings.convective;
-    W.virga.value.set(mostVirga(0, clouds.coverage > 0.0), mostVirga(1, clouds.midCoverage > 0.0));
+    W.virga.value = mostVirga();
     W.temperature.value = T;
     W.lowBase.value = base;
     W.midBase.value = midBase;
@@ -115,7 +118,7 @@ export function createWeather(data){
     const speed = fallSpeed(medianDrop(Math.max(most, 1.0))) * (1.0 - snowy) + 3.0 * SNOW_SPEED * snowy;
     W.lean.value.copy(settings.wind).multiplyScalar(1.3 / speed);
     if(W.lean.value.length() > MOST_LEAN) W.lean.value.setLength(MOST_LEAN);
-    W.wet.value = Math.max(most, W.virga.value.x, W.virga.value.y) > 0.0 ? 1.0 : 0.0;
+    W.wet.value = Math.max(most, W.virga.value) > 0.0 ? 1.0 : 0.0;
   };
 
   //The share of a rate left at a height: below is 0 at the cloud's base and 1 at the ground.
@@ -124,5 +127,15 @@ export function createWeather(data){
     const y = below.clamp(0.0, 1.0).mul(SHARE_STEPS - 1).add(0.5).add(midDeck.mul(SHARE_STEPS)).div(2 * SHARE_STEPS);
     return W.table.sample(vec2(x, y)).level(0).r;
   };
-  return {W, settings, update, shareLeft, landing, aloftFor};
+  //mm/h leaving the clouds over a place on average, given C.ahead, and how far the record calls it dry
+  const wantedAt = function(ahead, xz){
+    const wanted = W.aloft.element(0).toVar();
+    If(ahead.on.greaterThan(0.5), function(){
+      const {row, next, between} = aheadAt(ahead, xz);
+      wanted.assign(mix(W.aloft.element(row), W.aloft.element(next), between));
+    });
+    return wanted;
+  };
+  const dryness = wanted => smoothstep(0.02, 0.2, wanted).oneMinus();
+  return {W, settings, update, shareLeft, landing, aloftFor, wantedAt, dryness};
 }
