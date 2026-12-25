@@ -23,6 +23,8 @@ export const skyWeather = data => data.skyWeather = data.skyWeather || {
   virga: 0.0,
   //0 .. 1, how much of a thunderstorm this is
   storm: 0.0,
+  //0 .. 1, a storm on its way: lightning from cloud to cloud, far off, on the side skyCloud.ahead comes from
+  brewing: 0.0,
   //mm across, 0 for none
   hail: 0.0,
   //m/s near the ground, sky frame: x north, y west

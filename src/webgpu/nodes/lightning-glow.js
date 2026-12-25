@@ -14,7 +14,7 @@ const BRIGHTNESS = 0.06;
 export function lightningGlow(skyDirector){
   if(glows.has(skyDirector)) return glows.get(skyDirector);
   const shared = value => uniform(value).setGroup(renderGroup);
-  const glow = {at: shared(new THREE.Vector3(0.0, 2000.0, 1e6)), cloud: shared(new THREE.Vector3()), bolt: shared(0.0), boltScale: shared(1.0), boltFrom: shared(new THREE.Vector3())};
+  const glow = {at: shared(new THREE.Vector3(0.0, 2000.0, 1e6)), cloud: shared(new THREE.Vector3()), bolt: shared(0.0), boltScale: shared(1.0), leader: shared(0.0), grown: shared(0.0), boltFrom: shared(new THREE.Vector3())};
   //On the cloud seen this way: a short march through the cloud itself, so that its folds show from inside and
   //what is nearer than the strike stands dark in front of it. Premultiplied. jitter 0 .. 1.
   glow.on = function(cloud, direction, jitter){
