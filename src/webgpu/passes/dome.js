@@ -5,6 +5,7 @@ import {METERS_TO_KM, sRGBToLinear, linearTosRGB} from '../nodes/atmosphere-func
 import {createSkyNodes} from '../nodes/sky.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 import {added, faded} from '../nodes/body-quad.js';
+import {lightningGlow} from '../nodes/lightning-glow.js';
 import {rainAround} from '../nodes/rain-around.js';
 import {skyContext} from '../context.js';
 
@@ -40,7 +41,7 @@ export class AtmosphereRenderer {
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
-        sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb));
+        sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb).add(lightningGlow(skyDirector).on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r)));
         sky.assign(rainAround(skyDirector).behindSky(sky, direction.y));
       }
       const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0)).clamp(0.0, 1.0).toVar();

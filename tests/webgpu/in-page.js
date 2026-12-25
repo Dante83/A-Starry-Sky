@@ -57,6 +57,8 @@ window.HARNESS = {
     const step = async function(i){
       //A fixed clock, whatever time the page took to load.
       const t = 100000 + i * 16 + (i > frames - 6 ? jump : 0);
+      //strike: {x, z, bolt, frames}: lightning that many frames before the picture
+      if(s.strike && i === frames - (s.strike.frames ?? 4)) director.renderers.lightningRenderer.strike(s.strike);
       component.tick(t, 16);
       if(target){
         const [x, y, z] = target.p;

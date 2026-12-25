@@ -8,6 +8,7 @@
 //  around.sky, around.cover, around.rain          mean sky light; 0 .. 1; mm/h falling here
 //  around.ice                                     0 rain .. 1 snow
 //  around.behind(color, meters)                   that color through so much of the falling rain
+//  around.flash, around.throughRain(meters)       light lightning adds, a uniform; what gets through
 //  around.behindSky(color, up)                    the same for the sky, up the y of the view direction
 import * as THREE from 'three/webgpu';
 import {Fn, luminance, mix, renderGroup, vec3, smoothstep, storage, texture, uniform, vec2, vec4} from 'three/tsl';
@@ -37,8 +38,9 @@ export function rainAround(skyDirector){
   //One lot for the whole frame: three does not refresh an object's own uniforms while it stands still,
   //and the land would keep yesterday's rain
   const shared = value => uniform(value).setGroup(renderGroup);
-  const U = {rate: shared(0.0), ice: shared(0.0), base: shared(1000.0), haze: shared(1.0), ease: uniform(1.0)};
-  const sky = here.rgb, cover = here.a, rain = U.rate.mul(cover);
+  const U = {rate: shared(0.0), ice: shared(0.0), base: shared(1000.0), haze: shared(1.0), flash: shared(new THREE.Vector3()), ease: uniform(1.0)};
+  //Lightning lights all of it for a moment
+  const sky = here.rgb.add(U.flash), cover = here.a, rain = U.rate.mul(cover);
 
   const stops = mix(rain.pow(RAIN_POWER).mul(RAIN_STOPS), rain.pow(SNOW_POWER).mul(SNOW_STOPS), U.ice).mul(U.haze);
   const behind = function(color, meters, mist = MISTIER){
@@ -47,7 +49,8 @@ export function rainAround(skyDirector){
   };
   const behindSky = (color, up) => behind(color, U.base.div(up.max(1e-3)).min(FURTHEST), MISTIER_SKY);
 
-  const around = {sky, cover, rain, ice: U.ice, behind, behindSky, falling: false, tick(){}};
+  const throughRain = meters => stops.mul(MISTIER_SKY).mul(meters).negate().exp();
+  const around = {flash: U.flash, throughRain, sky, cover, rain, ice: U.ice, behind, behindSky, falling: false, tick(){}};
   around.follow = function({map, uvAt, weather}, ambient){
     const out = storage(buffer, 'vec4', 1), light = storage(ambient, 'vec4', 3).toReadOnly();
     const pass = Fn(function(){

@@ -250,6 +250,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       if(StarrySky.Renderers.PrecipitationRenderer && self.renderers.cloudRenderer){
         self.renderers.precipitationRenderer = new StarrySky.Renderers.PrecipitationRenderer(self);
         self.renderers.fallingRenderer = new StarrySky.Renderers.FallingRenderer(self);
+        self.renderers.lightningRenderer = new StarrySky.Renderers.LightningRenderer(self);
       }
 
       //Now set up our auto-exposure system
@@ -983,6 +984,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       }
       if(self.renderers.precipitationRenderer){
         self.renderers.precipitationRenderer.tick(time);
+        self.renderers.lightningRenderer.tick(time);
         self.renderers.fallingRenderer.tick(time);
       }
 
@@ -1021,6 +1023,7 @@ StarrySky.SkyDirector = function(parentComponent, webWorkerURI){
       }
       if(self.renderers.precipitationRenderer){
         self.renderers.precipitationRenderer.tick(time);
+        self.renderers.lightningRenderer.tick(time);
         self.renderers.fallingRenderer.tick(time);
       }
       self.renderers.fogRenderer.tick();
