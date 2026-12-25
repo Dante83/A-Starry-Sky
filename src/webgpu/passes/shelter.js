@@ -7,7 +7,8 @@
 //  shelter.open(q)              0 .. 1 node: does the sky's rain reach q, meters from the camera
 //  shelter.landing(xz)          where rain that passes xz at the camera's height lands, from the camera: xyz, w 0 if nowhere
 //
-//Anything that writes depth is in it. Things that do not, such as glass and smoke, let the rain through.
+//Anything that writes depth stops the rain, and anything that does not lets it through. Where that guess is
+//wrong, say so in userData.stopsRain of the object or its material: true for a glass roof, false for a net.
 import * as THREE from 'three/webgpu';
 import {float, positionWorld, smoothstep, texture, uniform, vec2, vec3, vec4} from 'three/tsl';
 
@@ -53,7 +54,8 @@ export class Shelter {
 
       scene.traverseVisible(function(o){
         const m = Array.isArray(o.material) ? o.material[0] : o.material;
-        if(m && m.depthWrite === false) hidden.push(o);
+        const stops = o.userData.stopsRain ?? (m && m.userData.stopsRain) ?? !(m && m.depthWrite === false);
+        if(m && !stops) hidden.push(o);
       });
       hidden.forEach(o => { o.visible = false; });
       const was = {target: renderer.getRenderTarget(), override: scene.overrideMaterial, background: scene.background, node: scene.backgroundNode, alpha: renderer.getClearAlpha(), xr: renderer.xr.enabled};
