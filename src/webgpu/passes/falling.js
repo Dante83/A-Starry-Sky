@@ -9,6 +9,7 @@
 import * as THREE from 'three/webgpu';
 import {Fn, If, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cross, float, hash, mix, positionGeometry, screenSize, screenUV, select, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, viewportSharedTexture} from 'three/tsl';
 import {fallSpeed, medianDrop, SNOW_SPEED} from '../rain-physics.js';
+import {lightningGlow} from '../nodes/lightning-glow.js';
 import {rainAround} from '../nodes/rain-around.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 import {Shelter} from './shelter.js';
@@ -63,7 +64,8 @@ export class FallingRenderer {
     const picture = viewportSharedTexture();
     //The picture behind, looked at through water that bends it this way, in halves of the screen
     const through = bend => picture.sample(screenUV.add(bend).clamp(0.002, 0.998)).rgb;
-    const skyTone = () => skyToneMap(around.sky.mul(BRIGHTER));
+    //world: the way to it from the camera. Lightning over there shines through it to us.
+    const litFrom = world => around.sky.add(lightningGlow(skyDirector).onRain(vec3(world.z.negate(), world.y, world.x.negate())));
     const flakes = new Flakes(skyDirector.renderer), ice = texture(flakes.texture);
 
     const COUNT = NEAR_COUNT + FAR_COUNT;
@@ -114,7 +116,7 @@ export class FallingRenderer {
       vAt.assign(positionGeometry.xy);
       //z is how it is turned in its own plane, w how out of focus, in mips
       vKind.assign(vec4(select(isFlake, 1.0, 0.0), k.w, turn.mul(0.5), soft.div(width).add(1.0).log2().mul(3.0)));
-      vLook.assign(vec4(skyToneMap(around.sky.mul(select(isFlake, float(SNOW_BRIGHTER), float(BRIGHTER)))), alpha));
+      vLook.assign(vec4(skyToneMap(litFrom(towards).mul(select(isFlake, float(SNOW_BRIGHTER), float(BRIGHTER)))), alpha));
       //How far up each way across the picture of a flake points: along x, along y, and towards us
       vUp.assign(vec3(side.y, up.y, towards.y.negate()));
       //Those not falling are all in one point
@@ -211,7 +213,7 @@ export class FallingRenderer {
       vPart.assign(vec4(part, towards.x.negate(), towards.z.negate(), 0.0));
       //How squarely the crown's wall faces us
       vOut.assign(vec3(c.x, 0.0, c.z));
-      vLook.assign(vec4(skyTone(), fade));
+      vLook.assign(vec4(skyToneMap(litFrom(towards).mul(BRIGHTER)), fade));
       return onScreen(q);
     })();
     splashMaterial.fragmentNode = Fn(function(){

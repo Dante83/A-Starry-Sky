@@ -13,8 +13,8 @@
 //Every strike sends 'starry-sky-lightning' from the document, detail {position, distance, strength, bolt,
 //kind, thunderAfter}: world frame, meters, 0 .. 1, seconds. For thunder.
 import * as THREE from 'three/webgpu';
-import {Fn, attribute, cameraProjectionMatrix, cameraViewMatrix, cross, mix, screenSize, smoothstep, step, varyingProperty, vec2, vec3, vec4} from 'three/tsl';
-import {lightningGlow} from '../nodes/lightning-glow.js';
+import {Fn, attribute, cameraProjectionMatrix, cameraViewMatrix, cross, mix, screenSize, smoothstep, step, varyingProperty, vec2, vec3, vec4, viewportSharedTexture} from 'three/tsl';
+import {PATH, lightningGlow} from '../nodes/lightning-glow.js';
 import {rainAround} from '../nodes/rain-around.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 
@@ -23,7 +23,7 @@ const MOST_A_MINUTE = 18.0, BREWING_A_MINUTE = 8.0, STORM_STARTS = 0.04;
 //Shares that reach the ground and that run between clouds, near and far. The rest stay inside.
 const NEAR_KINDS = [0.55, 0.2], FAR_KINDS = [0.2, 0.55], FAR = 13000.0;
 //Seconds each takes to grow. Slower than nature's, or nobody would see it.
-const GROWS = {ground: 0.28, cloud: 0.65, inside: 0.0}, LEADER = {ground: 0.16, cloud: 0.32}, BOLT_FALL = 0.2;
+const GROWS = {ground: 0.2, cloud: 0.24, inside: 0.0}, LEADER = {ground: 0.3, cloud: 0.6}, BOLT_FALL = 0.2;
 //Meters between clouds, and how much likelier one is where someone is looking
 const CROSSES = [2500.0, 11000.0], SEEN = 4.0;
 const FURTHEST = 30000.0, BREWS_FROM = 7000.0, NEAREST = 900.0, SOUND = 343.0;
@@ -32,9 +32,9 @@ const FURTHEST = 30000.0, BREWS_FROM = 7000.0, NEAREST = 900.0, SOUND = 343.0;
 const AGAIN = [0.36, 0.5], QUIET = 1.1, RISE = 0.035, FALL = 0.13;
 const SURVEY_SECONDS = 3.0, HEAVY = 0.5;
 //How bright, in the sky's own units: inside the cloud, on the rain and air round us, and on the land
-const IN_CLOUD = 5.0, ON_AIR = 0.22, ON_LAND = 0.9, IN_BOLT = 14.0;
+const IN_CLOUD = 5.0, ON_AIR = 0.3, IN_AIR = 2.5, ON_LAND = 0.9, IN_BOLT = 14.0;
 const COLOR = new THREE.Color(0.72, 0.8, 1.0);
-const SEGMENTS = 700, BOLT_WIDTH = 5.0, HALO = 18.0, THINNEST = 0.9;
+const SEGMENTS = 700, BOLT_WIDTH = 5.0, HALO = 30.0, THINNEST = 0.9;
 //So bright that it carries through rain that would hide anything else
 const CARRIES = 0.3;
 
@@ -73,9 +73,11 @@ export class LightningRenderer {
       return cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(q.add(side.mul(x.mul(wide))).add(glow.boltFrom), 1.0)));
     })();
     material.fragmentNode = Fn(function(){
-      const past = vAlong.x.negate().max(vAlong.x.sub(vAlong.y)).max(0.0), x = vec2(vAcross.x, past).length().min(HALO).toVar(), core = smoothstep(0.5, 1.3, x).oneMinus(), halo = x.mul(x).mul(0.35).add(1.0).reciprocal().sub(1.0 / (1.0 + 0.35 * HALO * HALO)).mul(0.06);
+      const past = vAlong.x.negate().max(vAlong.x.sub(vAlong.y)).max(0.0), x = vec2(vAcross.x, past).length().min(HALO).toVar(), core = smoothstep(0.5, 1.3, x).oneMinus(), halo = x.mul(x).mul(0.35).add(1.0).reciprocal().sub(1.0 / (1.0 + 0.35 * HALO * HALO)).mul(0.16);
       const light = vec3(COLOR.r, COLOR.g, COLOR.b).mul(core.mul(vAcross.y).add(halo)).mul(vAcross.z.min(1.0)).mul(vLit).mul(vAir).mul(IN_BOLT);
-      return vec4(skyToneMap(light), 1.0);
+      //Added to what is behind it. Pieces overlap, so each adds to the picture before any of them, and the most wins.
+      const behind = viewportSharedTexture().rgb;
+      return vec4(behind.add(skyToneMap(light).mul(behind.oneMinus())), 1.0);
     })();
     const mesh = this.mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
@@ -88,7 +90,7 @@ export class LightningRenderer {
     //inside what the camera can see.
     const forge = function(from3, to3, down, scale){
       let n = 0;
-      const whole = from3.distanceTo(to3), bottom = to3.y;
+      const later = [], whole = from3.distanceTo(to3), bottom = to3.y;
       const put = function(a, b, wa, wb, when){
         if(n >= SEGMENTS) return;
         born.setX(n, when);
@@ -112,12 +114,17 @@ export class LightningRenderer {
           if(depth < 2 && i < steps * 0.85 && Math.random() < (depth ? 0.07 : 0.11)){
             const reach = long * (0.12 + 0.3 * Math.random()) * (1.0 - f * 0.5), turn = Math.random() * 6.283;
             const y = down ? Math.max(next.y - reach * (0.4 + 0.5 * Math.random()), bottom) : next.y + reach * (Math.random() - 0.6) * 0.6;
-            run(next.clone(), new THREE.Vector3(next.x + Math.cos(turn) * reach * 0.7, y, next.z + Math.sin(turn) * reach * 0.7), thick * 0.35, depth + 1, since + pace * f);
+            later.push([next.clone(), new THREE.Vector3(next.x + Math.cos(turn) * reach * 0.7, y, next.z + Math.sin(turn) * reach * 0.7), thick * 0.35, depth + 1, since + pace * f]);
           }
+          //The glow follows the bends of the main one. Sky frame.
+          if(!depth) for(let k = Math.floor((i - 1) / steps * PATH) + 1; k <= i / steps * PATH; ++k) glow.path[k].set(-next.z, next.y, -next.x);
           here.copy(next);
         }
       };
+      glow.path[0].set(-from3.z, from3.y, -from3.x);
+      //The whole of it first, and then as many branches as there is room for
       run(from3, to3, 1.0, 0, 0.0);
+      while(later.length && n < SEGMENTS) run(...later.shift());
       geometry.instanceCount = n;
       from.needsUpdate = to.needsUpdate = born.needsUpdate = true;
     };
@@ -131,7 +138,7 @@ export class LightningRenderer {
     };
     //One of the heavier cells within reach, the heaviest most often, and those in sight. brewing: only far
     //ones, on the side the weather comes from. near: only those within a leap of that place.
-    const looking = new THREE.Vector3();
+    const looking = new THREE.Vector3(), middle = new THREE.Vector3();
     const pickCell = function(brewing, near){
       if(!cells) return null;
       const {size, extent, data: rain} = cells, weights = [];
@@ -148,7 +155,7 @@ export class LightningRenderer {
         if(brewing && (far < BREWS_FROM || (towards && towards.x * x + towards.y * z < 0.0))) w = 0.0;
         if(near){ const leap = Math.hypot(x - near.x, z - near.z); if(leap < CROSSES[0] || leap > CROSSES[1]) w = 0.0;
           //Across the view rather than along it
-          else w *= 1.05 - Math.abs((x - near.x) * near.x + (z - near.z) * near.z) / (leap * Math.max(Math.hypot(near.x, near.z), 1.0)); }
+          else w *= Math.max(0.8 - Math.abs((x - near.x) * near.x + (z - near.z) * near.z) / (leap * Math.max(Math.hypot(near.x, near.z), 1.0)), 0.0); }
         if(w > 0.0){ sum += w; weights.push([sum, x, z, rain[i * 4 + 2]]); }
       }
       const at = Math.random() * sum, cell = weights.find(c => c[0] >= at);
@@ -174,20 +181,25 @@ export class LightningRenderer {
       lastStrike = seconds + when;
       const inside = cell.base + 500.0 + 1500.0 * Math.random();
       glow.at.value.set(cell.x, inside, cell.z);
+      glow.tip.value.copy(glow.at.value).y += 1.0;
       glow.grown.value = 0.0;
       //Sky frame to the world's
       const x = -cell.z, z = -cell.x;
       if(kind !== 'inside'){
         const camera = skyDirector.camera, reach = (camera && camera.far || 10000.0) * 0.6, scale = Math.min(1.0, reach / Math.hypot(far, cell.base));
-        if(bolt) forge(new THREE.Vector3(x, cell.base + 150.0, z), new THREE.Vector3(x + (Math.random() - 0.5) * 700.0, -eye.y - 5.0, z + (Math.random() - 0.5) * 700.0), true, scale);
+        if(bolt){
+          const foot = new THREE.Vector3(x + (Math.random() - 0.5) * 700.0, -eye.y - 5.0, z + (Math.random() - 0.5) * 700.0);
+          forge(new THREE.Vector3(x, cell.base + 150.0, z), foot, true, scale);
+          now.at = [glow.at.value.clone().setY(cell.base + 150.0), new THREE.Vector3(-foot.z, foot.y, -foot.x)];
+        }
         else{
           //To another heavy cell, or just across the sky when there is none
           const turn = Math.atan2(cell.z, cell.x) + (Math.random() < 0.5 ? 1.57 : -1.57) + Math.random() - 0.5, long = CROSSES[0] + 3500.0 * Math.random();
           const other = pickCell(false, cell) || {x: cell.x + Math.cos(turn) * long, z: cell.z + Math.sin(turn) * long};
           const from3 = new THREE.Vector3(x, cell.base + 200.0 + 900.0 * Math.random(), z), to3 = new THREE.Vector3(-other.z, cell.base + 200.0 + 1600.0 * Math.random(), -other.x);
           forge(from3, to3, false, scale);
-          //The light in the clouds goes along with it
-          now.at = [glow.at.value.clone().setY(from3.y + 400.0), new THREE.Vector3(other.x, to3.y + 400.0, other.z)];
+          //The clouds are lit by all of it, as far as it has grown
+          now.at = [glow.at.value.setY(from3.y).clone(), new THREE.Vector3(other.x, to3.y, other.z)];
         }
         glow.boltScale.value = 1.0 / scale;
         glow.boltFrom.value.copy(eye);
@@ -234,15 +246,19 @@ export class LightningRenderer {
           leader = LEADER[now.kind] * Math.min(age / 0.05, 1.0) * Math.exp(-Math.max(age - now.grows - RISE, 0.0) / 0.06);
           light = Math.max(light, leader);
           glow.grown.value = age < now.grows ? age / now.grows : 9.0;
-          if(now.at) glow.at.value.lerpVectors(now.at[0], now.at[1], Math.min(age / now.grows, 1.0) * (age < now.grows ? 1.0 : 0.5));
+          if(now.at) glow.tip.value.lerpVectors(now.at[0], now.at[1], Math.min(age / now.grows, 1.0));
+          //From the middle of it, so that the land is lit from where it is
+          middle.addVectors(glow.at.value, glow.tip.value);
+          lamp.position.set(-middle.z, Math.max(middle.y, 0.05 * middle.length()), -middle.x).normalize().multiplyScalar(1000.0).add(lamp.target.position);
         }
         if(age > now.ends) now = null;
       }
-      const bright = now ? light * now.strength * flashes * 2.0 : 0.0, near = now ? 1.0 / (1.0 + (now.far / 4500.0) ** 2) : 0.0;
+      const bright = now ? light * now.strength * flashes * 2.0 : 0.0, near = now ? 1.0 / (1.0 + (now.far / 7000.0) ** 2) : 0.0;
       glow.cloud.value.setFromColor(COLOR).multiplyScalar(IN_CLOUD * bright);
       const drawn = now && now.kind !== 'inside' ? now.strength * flashes * 2.0 : 0.0;
       glow.bolt.value = bolt * drawn;
       glow.leader.value = leader * drawn;
+      glow.air.value.setFromColor(COLOR).multiplyScalar(IN_AIR * Math.max(bolt, leader) * drawn);
       around.flash.value.setFromColor(COLOR).multiplyScalar(ON_AIR * bright * near);
       lamp.intensity = ON_LAND * bright * near;
       mesh.visible = glow.bolt.value + glow.leader.value > 0.002;

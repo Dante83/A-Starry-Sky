@@ -43,6 +43,7 @@ export class AtmosphereRenderer {
         const cloud = S.cloudMap(direction).toVar();
         sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb).add(lightningGlow(skyDirector).on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r)));
         sky.assign(rainAround(skyDirector).behindSky(sky, direction.y));
+        sky.addAssign(lightningGlow(skyDirector).bloom(direction));
       }
       const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0)).clamp(0.0, 1.0).toVar();
       sunQuad.composite(encoded, direction, true, added);
