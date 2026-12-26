@@ -56,7 +56,7 @@ function* grow(random, {eta: [low, high], pull, most, layer}, wanted, done){
   return done(last) ? {cells, last} : null;
 }
 
-function finish(random, cells, ends, size, share){
+function finish(random, cells, ends, size, share, cuts){
   for(const c of cells) c.at = c.parent ? [c.x, c.y, c.z].map(v => (v + (random() - 0.5) * 2.0 * STRAY) / size) : [0.0, 0.0, 0.0];
   //What grew out of each place, itself included
   for(let i = cells.length - 1; i >= 0; --i){ ++cells[i].below; if(cells[i].parent) cells[i].parent.below += cells[i].below; }
@@ -79,7 +79,7 @@ function finish(random, cells, ends, size, share){
   //The one channel carries nearly all of it. The rest get what their own forks draw.
   for(const c of cells) if(c.parent && c.kept){
     const current = c.main ? 1.0 : Math.min(0.05 + share * Math.sqrt(c.below / cells.length * 4.0), 1.4 * share);
-    cut(c.parent.at, c.at, current, Math.min(c.parent.steps / reach, 1.0), Math.min(c.steps / reach, 1.0), !!c.main, c.main ? 2 : 1);
+    cut(c.parent.at, c.at, current, Math.min(c.parent.steps / reach, 1.0), Math.min(c.steps / reach, 1.0), !!c.main, c.main ? cuts : cuts - 1);
   }
   //The main channel first, for whoever has not got room for all, then the stronger forks
   pieces.sort((a, b) => b[2] - a[2]);
@@ -90,7 +90,7 @@ export function* growToGround(random = Math.random){
   const size = GROUND.cells;
   let grown = null;
   while(!grown) grown = yield* grow(random, GROUND, c => -c.y / size, c => c.y <= -size);
-  return finish(random, grown.cells, [grown.last], size, 0.4);
+  return finish(random, grown.cells, [grown.last], size, 0.35, 2);
 }
 export function* growInCloud(random = Math.random){
   //Each side as the ground's, but across, and one after the other: together, one starves the other
@@ -98,7 +98,7 @@ export function* growInCloud(random = Math.random){
   for(const side of [1, -1]){
     let grown = null;
     while(!grown) grown = yield* grow(random, CLOUD, c => side * c.x / size, c => side * c.x >= size);
-    sides.push(finish(random, grown.cells, [grown.last], size, 0.55));
+    sides.push(finish(random, grown.cells, [grown.last], size, 0.3, 3));
   }
   return {pieces: sides[0].pieces.concat(sides[1].pieces).sort((a, b) => b[2] - a[2]), main: [sides[0].main[0], sides[1].main[0]]};
 }

@@ -2,7 +2,8 @@
 //runs, as often as skyWeather.storm says. Each lights its cloud from inside, the rain and the air round
 //it, and the land. Some come down as a bolt and some run from cloud to cloud, and both can be seen to grow
 //before they flash. skyWeather.brewing, a storm on its way, brings far ones between clouds before any rain.
-//skyWeather.flashes says how bright, and 0 turns it off.
+//skyWeather.sheet is how much of it keeps inside the clouds. skyWeather.flashes says how bright, and 0 turns
+//it off.
 //
 //Safe by default: soft edged flashes, and never more than three in any second, which is the limit of the
 //web's guidelines (WCAG 2.3.1). Whoever calls strike() by hand is held to it too.
@@ -15,26 +16,27 @@
 import * as THREE from 'three/webgpu';
 import {Fn, If, Loop, attribute, cameraProjectionMatrix, cameraViewMatrix, cross, float, mix, screenSize, select, smoothstep, step, varyingProperty, vec2, vec3, vec4, viewportSharedTexture} from 'three/tsl';
 import {growInCloud, growToGround} from '../lightning-growth.js';
-import {lightningGlow} from '../nodes/lightning-glow.js';
+import {PATH, lightningGlow} from '../nodes/lightning-glow.js';
 import {rainAround} from '../nodes/rain-around.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 
 //Strikes a minute in a full storm and for one on its way, and the storm it takes to start
 const MOST_A_MINUTE = 18.0, BREWING_A_MINUTE = 8.0, STORM_STARTS = 0.04;
-//Shares that reach the ground and that run between clouds, near and far. The rest stay inside.
-const NEAR_KINDS = [0.55, 0.2], FAR_KINDS = [0.2, 0.55], FAR = 13000.0;
+//Share of the bolts to be seen that reach the ground, near and far. The rest run between clouds.
+const GROUND_NEAR = 0.7, GROUND_FAR = 0.27, FAR = 13000.0;
 //Seconds each takes to grow. Slower than nature's, or nobody would see it.
-const GROWS = {ground: 0.2, cloud: 0.24, inside: 0.0}, LEADER = {ground: 0.3, cloud: 0.6}, BOLT_FALL = 0.2, FORKS_FALL = 0.09;
+const GROWS = {ground: 0.2, cloud: 0.24, inside: 0.18}, LEADER = {ground: 0.3, cloud: 0.6, inside: 0.4}, BOLT_FALL = 0.2, FORKS_FALL = 0.09;
 //Meters each side of one between clouds reaches
 const ARM = [2200.0, 5200.0];
 //How much likelier a strike is where someone is looking
 const SEEN = 4.0;
-//Those between clouds keep to a thin layer, about the base of the cloud
-const FLAT = 0.35;
+//How much of their height those between clouds keep, above where they start and below it: they climb into the
+//cloud, and only dip out of it. Meters up they start, at sheet 0 and more at sheet 1.
+const CLIMBS = 0.85, DIPS = 0.35, STARTS = [90.0, 900.0];
 //Shapes of each kind kept ready, and milliseconds a frame to grow them in
 const READY = 4, GROW_FOR = 0.5;
-//How much of what hides sunlight hides the bolt itself. Less than nature's, which shows none of it from inside.
-const HIDES = 0.06, HIDES_OVER = 2500.0;
+//How much of what hides sunlight hides the bolt itself, at sheet 1. Nature's shows none of it from inside.
+const HIDES = 0.2, HIDES_OVER = 2500.0;
 const FURTHEST = 30000.0, BREWS_FROM = 7000.0, NEAREST = 900.0, SOUND = 343.0;
 //A second blink or a third follow the first, this many seconds on. With QUIET between strikes that is three
 //flashes a second at the very most.
@@ -43,7 +45,7 @@ const SURVEY_SECONDS = 3.0, HEAVY = 0.5;
 //How bright, in the sky's own units: inside the cloud, on the rain and air round us, and on the land
 const IN_CLOUD = 5.0, ON_AIR = 0.3, IN_AIR = 2.5, ON_LAND = 0.9, IN_BOLT = 40.0;
 const COLOR = new THREE.Color(0.72, 0.8, 1.0);
-const SEGMENTS = 1100, BOLT_WIDTH = 9.0, HALO = 40.0, THINNEST = 0.9, GLARE = [1.5, 0.06];
+const SEGMENTS = 2000, BOLT_WIDTH = 13.0, HALO = 40.0, HALO_PIXELS = 60.0, THINNEST = 0.9, GLARE = [1.5, 0.06];
 //So bright that it carries through rain that would hide anything else
 const CARRIES = 0.3;
 
@@ -62,7 +64,7 @@ export class LightningRenderer {
     geometry.instanceCount = 0;
     const material = new THREE.MeshBasicNodeMaterial({transparent: true, premultipliedAlpha: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false});
-    const vAcross = varyingProperty('vec3', 'boltAcross'), vAir = varyingProperty('float', 'boltAir'), vAlong = varyingProperty('vec2', 'boltAlong'), vLit = varyingProperty('float', 'boltLit');
+    const vAcross = varyingProperty('vec3', 'boltAcross'), vAir = varyingProperty('float', 'boltAir'), vAlong = varyingProperty('vec3', 'boltAlong'), vLit = varyingProperty('float', 'boltLit');
     material.vertexNode = Fn(function(){
       const a = attribute('pieceStart', 'vec4'), b = attribute('pieceEnd', 'vec4');
       const end = mix(a, b, attribute('position', 'vec3').y.mul(0.5).add(0.5)).toVar();
@@ -73,14 +75,14 @@ export class LightningRenderer {
       const age = glow.grown.sub(attribute('pieceBorn', 'float')).toVar(), there = step(0.0, age);
       //Forks flash with the first stroke only, and go out before the channel does
       vLit.assign(select(end.w.greaterThan(0.99), glow.bolt, glow.forks).add(glow.leader.mul(age.mul(-14.0).exp().mul(3.0).add(1.0))).mul(there));
-      const core = end.w.mul(BOLT_WIDTH * 0.5).toVar(), shown = core.max(pixel.mul(THINNEST)).toVar(), wide = shown.mul(HALO).mul(there).toVar();
+      const core = end.w.mul(BOLT_WIDTH * 0.5).toVar(), shown = core.max(pixel.mul(THINNEST)).toVar(), wide = shown.mul(HALO).min(shown.mul(1.5).add(pixel.mul(HALO_PIXELS))).mul(there).toVar(), across = wide.div(shown);
       const x = attribute('position', 'vec3').x, y = attribute('position', 'vec3').y, long = b.xyz.sub(a.xyz).length();
       //Round ended, and the brightest wins where pieces meet, so that joints do not show
-      vAlong.assign(vec2(y.mul(0.5).add(0.5).mul(long).add(y.mul(wide)), long).div(shown));
+      vAlong.assign(vec3(y.mul(0.5).add(0.5).mul(long).add(y.mul(wide)), long, wide).div(shown));
       q.addAssign(along.mul(y.mul(wide)));
-      vAcross.assign(vec3(x.mul(HALO), core.div(shown), end.w));
+      vAcross.assign(vec3(x.mul(across), core.div(shown), end.w));
       //What cloud stands in front of this end of it, so that it dips in and out
-      const real = end.xyz.mul(glow.boltScale).toVar(), far = real.length().toVar();
+      const real = end.xyz, far = distance;
       const way = vec3(real.z.negate(), real.y, real.x.negate()).div(far.max(1.0)).toVar(), hidden = float(0.0).toVar();
       If(vLit.greaterThan(0.0).and(way.y.greaterThan(0.0)), function(){
         const over = far.min(HIDES_OVER).toVar(), before = far.sub(over).toVar();
@@ -91,11 +93,15 @@ export class LightningRenderer {
           hidden.addAssign(D.densityCheap(way.mul(t), t).mul(over.mul(b.mul(b).sub(a.mul(a)))));
         });
       });
-      vAir.assign(around.throughRain(far.mul(CARRIES)).mul(hidden.mul(-HIDES).exp()));
-      return cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(q.add(side.mul(x.mul(wide))).add(glow.boltFrom), 1.0)));
+      vAir.assign(around.throughRain(far.mul(CARRIES)).mul(hidden.mul(-HIDES).mul(glow.sheet).exp()));
+      //Where it really is, however far. What is past the end of what the camera can see is drawn at the end of
+      //it, whichever way depth runs, so that all land stands in front.
+      const seen = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(q.add(side.mul(x.mul(wide))).add(glow.boltFrom), 1.0))).toVar();
+      seen.z.assign(select(seen.w.greaterThan(0.0), seen.z.clamp(0.0, seen.w.mul(0.9999999)), seen.z));
+      return seen;
     })();
     material.fragmentNode = Fn(function(){
-      const past = vAlong.x.negate().max(vAlong.x.sub(vAlong.y)).max(0.0), x = vec2(vAcross.x, past).length().min(HALO).toVar(), core = smoothstep(0.5, 1.3, x).oneMinus(), glare = x.div(GLARE[0]).pow2().add(1.0).reciprocal().mul(GLARE[1]).mul(smoothstep(HALO * 0.4, HALO, x).oneMinus());
+      const past = vAlong.x.negate().max(vAlong.x.sub(vAlong.y)).max(0.0), x = vec2(vAcross.x, past).length().min(vAlong.z).toVar(), core = smoothstep(0.5, 1.3, x).oneMinus(), glare = x.div(GLARE[0]).pow2().add(1.0).reciprocal().mul(GLARE[1]).mul(smoothstep(vAlong.z.mul(0.4), vAlong.z, x).oneMinus());
       //White hot, with a violet glare that falls with the square of the distance, as it does in an eye or a lens
       const light = vec3(0.92, 0.95, 1.0).mul(core).add(vec3(0.5, 0.56, 1.0).mul(glare)).mul(vAcross.y).mul(vAcross.z).mul(vLit).mul(vAir).mul(IN_BOLT);
       //Added to what is behind it. Pieces overlap, so each adds to the picture before any of them, and the most wins.
@@ -129,16 +135,15 @@ export class LightningRenderer {
       return latest[kind] = step.value;
     };
     //Puts one in the sky: where it starts, as meters from the camera in the world's axes, how long the shape's
-    //unit is, and which way its x points. All of it is brought nearer by scale, if need be, to stay inside what
-    //the camera can see. Returns its brightest channels, sky frame, for the light.
-    const forge = function(kind, start, long, turn, scale){
+    //unit is, and which way its x points. Returns its brightest channels, sky frame, for the light.
+    const forge = function(kind, start, long, turn){
       const {pieces, main} = shapeOf(kind), c = Math.cos(turn) * long, d = Math.sin(turn) * long, side = Math.random() < 0.5 ? -1.0 : 1.0;
-      const at = p => [start.x + p[0] * c - p[2] * side * d, start.y + p[1] * long * (kind === 'cloud' ? FLAT : 1.0), start.z + p[0] * d + p[2] * side * c];
+      const at = p => [start.x + p[0] * c - p[2] * side * d, start.y + p[1] * long * (kind === 'ground' ? 1.0 : p[1] > 0.0 ? CLIMBS : DIPS), start.z + p[0] * d + p[2] * side * c];
       const n = Math.min(pieces.length, SEGMENTS);
       for(let i = 0; i < n; ++i){
         const [a, b, current, when] = pieces[i], p = at(a), q = at(b);
-        from.setXYZW(i, p[0] * scale, p[1] * scale, p[2] * scale, current);
-        to.setXYZW(i, q[0] * scale, q[1] * scale, q[2] * scale, current);
+        from.setXYZW(i, p[0], p[1], p[2], current);
+        to.setXYZW(i, q[0], q[1], q[2], current);
         born.setX(i, when);
       }
       geometry.instanceCount = n;
@@ -182,8 +187,8 @@ export class LightningRenderer {
       const cell = how.x === undefined ? pickCell(brewing) : {x: how.x, z: how.z || 0.0, base: W.lowBase.value};
       if(!cell) return false;
       const eye = skyDirector.globalCameraPosition, far = Math.hypot(cell.x, cell.z), luck = Math.random();
-      const shares = brewing ? [0.0, 0.7] : far > FAR ? FAR_KINDS : NEAR_KINDS;
-      const kind = how.kind || (how.bolt === true ? 'ground' : how.bolt === false ? 'inside' : luck < shares[0] ? 'ground' : luck < shares[0] + shares[1] ? 'cloud' : 'inside');
+      const sheet = Math.min(Math.max(settings.sheet, 0.0), 1.0), ground = brewing ? 0.0 : far > FAR ? GROUND_FAR : GROUND_NEAR;
+      const kind = how.kind || (how.bolt === true ? 'ground' : how.bolt === false ? 'inside' : luck < sheet ? 'inside' : Math.random() < ground ? 'ground' : 'cloud');
       const bolt = kind === 'ground', grows = GROWS[kind];
       const strength = 0.55 + 0.45 * Math.random(), blinks = [[grows, 1.0]];
       let when = grows;
@@ -195,21 +200,14 @@ export class LightningRenderer {
       lastStrike = seconds + when;
       const inside = cell.base + 500.0 + 1500.0 * Math.random();
       glow.at.value.set(cell.x, inside, cell.z);
-      glow.tip.value.copy(glow.at.value).y += 1.0;
       glow.grown.value = 0.0;
+      glow.sheet.value = sheet;
       //Sky frame to the world's
-      const x = -cell.z, z = -cell.x;
-      if(kind !== 'inside'){
-        const camera = skyDirector.camera, reach = (camera && camera.far || 10000.0) * 0.6;
-        const scale = Math.min(1.0, reach / Math.hypot(far, cell.base));
-        const top = cell.base + (bolt ? 800.0 : 90.0), across = Math.atan2(z, x) + (Math.random() < 0.5 ? 1.57 : -1.57) + (Math.random() - 0.5) * 1.6;
-        //More or less across the view, or down and any way round
-        now.ways = bolt ? forge('ground', new THREE.Vector3(x, top, z), top + eye.y + 5.0, Math.random() * 6.283, scale)
-          : forge('cloud', new THREE.Vector3(x, top, z), ARM[0] + (ARM[1] - ARM[0]) * Math.random(), across, scale);
-        glow.at.value.set(cell.x, top, cell.z);
-        glow.boltScale.value = 1.0 / scale;
-        glow.boltFrom.value.copy(eye);
-      }
+      const x = -cell.z, z = -cell.x, top = kind === 'inside' ? inside : cell.base + (bolt ? 800.0 : STARTS[0] + STARTS[1] * sheet * sheet);
+      //Any way round: some come at us, and pass overhead. One inside has a shape too, that only its light shows.
+      now.ways = bolt ? forge('ground', new THREE.Vector3(x, top, z), top + eye.y + 5.0, Math.random() * 6.283)
+        : forge('cloud', new THREE.Vector3(x, top, z), ARM[0] + (ARM[1] - ARM[0]) * Math.random(), Math.random() * 6.283);
+      glow.boltFrom.value.copy(eye);
       lamp.target.position.copy(eye);
       lamp.position.set(x, inside, z).normalize().multiplyScalar(1000.0).add(eye);
       document.dispatchEvent(new CustomEvent('starry-sky-lightning', {detail: {position: new THREE.Vector3(x + eye.x, bolt ? 0.0 : inside, z + eye.z),
@@ -255,10 +253,15 @@ export class LightningRenderer {
           light = Math.max(light, leader);
           glow.grown.value = age < now.grows ? age / now.grows : 9.0;
           //The clouds are lit by it from one end to the other, as far as it has grown
-          now.ways.forEach(function(way, i){
-            const at = Math.min(age / now.grows, 1.0) * (way.length - 1), k = Math.min(Math.floor(at), way.length - 2);
-            (i ? glow.at : glow.tip).value.lerpVectors(way[k], way[k + 1], at - k);
-          });
+          const grown = Math.min(age / now.grows, 1.0), {ways} = now;
+          for(let k = 0; k <= PATH; ++k){
+            //From the end of one side to the end of the other, or all the way down
+            const u = ways.length > 1 ? k / PATH * 2.0 - 1.0 : k / PATH, way = ways[u < 0.0 ? 1 : 0];
+            const at = Math.min(Math.abs(u), grown) * (way.length - 1), i = Math.min(Math.floor(at), way.length - 2);
+            glow.path[k].lerpVectors(way[i], way[i + 1], at - i);
+          }
+          glow.at.value.copy(glow.path[0]);
+          glow.tip.value.copy(glow.path[PATH]);
           //From the middle of it, so that the land is lit from where it is
           middle.addVectors(glow.at.value, glow.tip.value);
           lamp.position.set(-middle.z, Math.max(middle.y, 0.05 * middle.length()), -middle.x).normalize().multiplyScalar(1000.0).add(lamp.target.position);

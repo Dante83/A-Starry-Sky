@@ -33,6 +33,8 @@ export const skyWeather = data => data.skyWeather = data.skyWeather || {
   //0 .. 1 each
   fog: 0.0,
   dust: 0.0,
+  //0 .. 1, how much of the lightning keeps inside the clouds: bare bolts .. nothing but clouds that light up
+  sheet: 0.3,
   //How bright lightning may be: 0 none .. 1
   flashes: 0.5
 };
