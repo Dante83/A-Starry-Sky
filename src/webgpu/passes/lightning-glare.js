@@ -9,7 +9,7 @@
 //  glare.follow(ways, grown)      each frame of a strike: its channels, sky frame, and how far they have grown
 //  glare.tick(brightness, stormy) each frame, 0 when nothing strikes; whether anything may
 import * as THREE from 'three/webgpu';
-import {Fn, If, Loop, cameraFar, cameraNear, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, float, perspectiveDepthToViewZ, positionGeometry, renderGroup, screenUV, storage, uniform, uniformArray, varyingProperty, vec2, vec3, vec4, viewportDepthTexture} from 'three/tsl';
+import {Fn, If, Loop, cameraFar, cameraNear, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, float, int, ivec2, mix, perspectiveDepthToViewZ, positionGeometry, renderGroup, screenSize, screenUV, smoothstep, storage, uniform, uniformArray, varyingProperty, vec2, vec3, vec4, viewportDepthTexture} from 'three/tsl';
 import {lightningGlow} from '../nodes/lightning-glow.js';
 import {rainAround} from '../nodes/rain-around.js';
 
@@ -20,6 +20,8 @@ const SOFT = 0.007, SOFT_METERS = 32.0, BRIGHT = 0.0075, WETTER = 0.6;
 const COLOR = [0.62, 0.72, 1.0];
 //Of the glow over land nearer than the bolt, the share that is spread in the eye and not in the air on the way
 const IN_EYE = 0.45;
+//Places along each piece where land may hide it
+const LOOKS = 3;
 //Meters at which it is as bright as that, and how much brighter near ones may be
 const FROM = 2500.0, MOST = 2.5;
 
@@ -46,25 +48,46 @@ export class LightningGlare {
     const material = new THREE.MeshBasicNodeMaterial({transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false,
       //As light adds on film: never past white
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor});
-    material.vertexNode = vec4(positionGeometry.xy, 0.5, 1.0);
+    //What of each piece no land hides, four to a varying. Looked up at the corners, where there are but four to do.
+    const clear = Array.from({length: PIECES / 4}, (_, i) => varyingProperty('vec4', 'glareClear' + i));
+    const inSight = function(place){
+      const seen = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(place.add(glow.boltFrom), 1.0))).toVar();
+      //Past the edge of the picture, whatever stands at the edge
+      const at = seen.xy.div(seen.w.max(1e-3)).mul(vec2(0.5, -0.5)).add(0.5).clamp(0.001, 0.999);
+      const d = depth.load(ivec2(at.mul(screenSize))).r.toVar(), nothing = reversed ? d.lessThanEqual(0.0) : d.greaterThanEqual(1.0);
+      const solid = perspectiveDepthToViewZ(d, cameraNear, cameraFar).negate();
+      return nothing.or(seen.w.lessThan(1.0)).or(solid.greaterThan(seen.w.mul(0.98))).select(1.0, 0.0);
+    };
+    material.vertexNode = Fn(function(){
+      for(let i = 0; i < PIECES; ++i){
+        const a = path.element(i), b = path.element(i + 1), sum = float(0.0).toVar();
+        for(let k = 0; k < LOOKS; ++k) sum.addAssign(inSight(mix(a, b, (k + 0.5) / LOOKS)));
+        clear[i >> 2]['xyzw'[i & 3]].assign(sum.div(LOOKS));
+      }
+      return vec4(positionGeometry.xy, 0.5, 1.0);
+    })();
     material.fragmentNode = Fn(function(){
       const ndc = vec2(screenUV.x, screenUV.y.oneMinus()).mul(2.0).sub(1.0);
       const seen = cameraProjectionMatrixInverse.mul(vec4(ndc, 0.5, 1.0)).toVar(), ahead = seen.xyz.div(seen.w).normalize().toVar();
       const direction = cameraWorldMatrix.mul(vec4(ahead, 0.0)).xyz.normalize().toVar();
       const moved = glow.boltFrom.sub(cameraPosition).toVar(), sum = float(0.0).toVar();
+      //Over land, only the air this side of it has any to give, and what the eye spreads
+      const solid = solidAt(screenUV).div(ahead.z.negate().max(1e-3)).toVar(), overLand = solid.div(far).min(1.0).mul(1.0 - IN_EYE).add(IN_EYE).toVar();
       const before = path.element(0).add(moved).toVar(), a = before.div(before.length()).sub(direction).toVar();
-      Loop({start: 0, end: PIECES, name: 'piece'}, function({piece}){
+      const piece = int(0).toVar(), inView = float(0.0).toVar();
+      const add = function(){
         const next = path.element(piece.add(1)).add(moved).toVar(), away = next.length().max(1.0).toVar(), b = next.div(away).sub(direction).toVar();
         const run = b.sub(a).toVar(), long = run.length().toVar();
         If(long.greaterThan(1e-6), function(){
+          //Land that hides it is in its shadow, and so is the air this side. Past the land its light is on the air.
+          const beyond = smoothstep(0.9, 1.1, solid.div(away)).mul(1.0 - IN_EYE), weight = mix(beyond, overLand, inView);
           const u = run.div(long).toVar(), s = a.dot(u).toVar(), e = b.dot(u), d = a.dot(a).sub(s.mul(s)).max(0.0).add(float(SOFT_METERS).div(away).max(SOFT).pow2()).sqrt().toVar();
-          sum.addAssign(e.div(d).atan().sub(s.div(d).atan()).div(d).mul(shown.element(piece)).mul(float(FROM).div(away).min(MOST)));
+          sum.addAssign(e.div(d).atan().sub(s.div(d).atan()).div(d).mul(shown.element(piece)).mul(weight).mul(float(FROM).div(away).min(MOST)));
         });
         a.assign(b);
-      });
-      //Over land, only the air this side of it has any to give, and what the eye spreads
-      const solid = solidAt(screenUV).div(ahead.z.negate().max(1e-3)).toVar();
-      sum.mulAssign(solid.div(far).min(1.0).mul(1.0 - IN_EYE).add(IN_EYE));
+        piece.addAssign(1);
+      };
+      for(let i = 0; i < PIECES; ++i){ inView.assign(clear[i >> 2]['xyzw'[i & 3]]); add(); }
       const light = vec3(...COLOR).mul(sum.mul(bright).mul(BRIGHT)).mul(around.rain.div(10.0).min(2.0).mul(WETTER).add(1.0));
       //Not the sky's own curve: its toe would take away the faint light far out, and that is most of a glow
       return vec4(light.negate().exp().oneMinus(), 1.0);

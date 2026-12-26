@@ -15,17 +15,20 @@ import {skyToneMap} from '../nodes/tonemap.js';
 import {Shelter} from './shelter.js';
 import {Flakes, TILES} from './flakes.js';
 
-const NEAR_COUNT = 72000, FAR_COUNT = 80000;
-//Meters across and high, and how much wider the far box is. The travel of the wind and of the fall
-//wraps at WRAP far boxes, and every speed is a whole number of quarters of the mean, so that the wrap
-//does not show.
-const BOX = 24.0, HIGH = 16.0, WIDER = 3, WRAP = 4;
+//How many there are near, further out, and furthest
+const COUNTS = [58000, 40000, 44000];
+//And furthest again, when it snows: flakes fill the air as far as can be seen, where rain is only grey
+const MORE_SNOW = [8000, 10000, 120000];
+//Meters across and high, and how much wider and higher the others are. The travel of the wind and of the fall
+//wraps at so many of the near box, a whole number of each of the others, and every speed is a whole number of
+//quarters of the mean, so that the wrap does not show.
+const BOX = 24.0, HIGH = 16.0, WIDER = [1, 3, 8], HIGHER = [1, 3, 4], WRAP = [24, 48];
 //All of them are falling by this rate, mm/h, a cloudburst or a blizzard; fewer in less. The far ones join in from FAR_FROM.
 const ALL_RAIN = 24.0, ALL_SNOW = 3.0, FAR_FROM = [0.5, 8.0];
 //Rain at its real speed looks slow on a screen (David, 2026-12-25)
 const RUSH = 1.6;
 //Half widths in meters, and the length of a streak in seconds of its fall. A far streak is several drops.
-const DROP = 0.002, FAR_DROP = 0.008, FLAKE = 0.017, FAR_FLAKE = 0.036, STREAK_SECONDS = 0.045;
+const DROPS = [0.002, 0.008, 0.02], FLAKES = [0.017, 0.036, 0.075], STREAK_SECONDS = 0.045;
 //Never thinner on screen than this many pixels to each side: fainter instead
 const THINNEST = 0.9;
 //Wind near the ground, against wind at 10 m
@@ -75,32 +78,37 @@ export class FallingRenderer {
     const litFrom = world => around.sky.add(lightningGlow(skyDirector).onRain(vec3(world.z.negate(), world.y, world.x.negate())));
     const flakes = new Flakes(skyDirector.renderer), ice = texture(flakes.texture);
 
-    const COUNT = NEAR_COUNT + FAR_COUNT;
-    const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2, 2));
-    const place = new Float32Array(COUNT * 4), kind = new Float32Array(COUNT * 4), layer = new Float32Array(COUNT);
-    for(let i = 0; i < COUNT * 4; ++i){ place[i] = Math.random(); kind[i] = Math.random(); }
-    for(let i = 0, near = 0, far = 0; i < COUNT; ++i){
-      //Each one's turn to fall is even, so the number falling follows the rate, and those of both boxes are in
-      //order of it, so that the rest need not be drawn at all
-      const isFar = (far + 0.5) / FAR_COUNT < (near + 0.5) / NEAR_COUNT;
-      layer[i] = isFar ? 1 : 0;
-      place[i * 4 + 3] = isFar ? (far++ + 0.5) / FAR_COUNT : (near++ + 0.5) / NEAR_COUNT;
-    }
-    geometry.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4));
-    geometry.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 4));
-    geometry.setAttribute('layer', new THREE.InstancedBufferAttribute(layer, 1));
-    geometry.instanceCount = COUNT;
+    const fallShape = function(counts){
+      const count = counts.reduce((a, b) => a + b), shape = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2, 2));
+      const place = new Float32Array(count * 4), kind = new Float32Array(count * 4), layer = new Float32Array(count);
+      for(let i = 0; i < count * 4; ++i){ place[i] = Math.random(); kind[i] = Math.random(); }
+      const placed = counts.map(() => 0), turnOf = k => counts[k] ? (placed[k] + 0.5) / counts[k] : Infinity;
+      for(let i = 0; i < count; ++i){
+        //Each one's turn to fall is even, so the number falling follows the rate, and those of all the boxes are in
+        //order of it, so that the rest need not be drawn at all
+        let k = 0;
+        for(let o = 1; o < counts.length; ++o) if(turnOf(o) < turnOf(k)) k = o;
+        layer[i] = k;
+        place[i * 4 + 3] = turnOf(k);
+        ++placed[k];
+      }
+      shape.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4));
+      shape.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 4));
+      shape.setAttribute('layer', new THREE.InstancedBufferAttribute(layer, 1));
+      return {shape, fall(share){ shape.instanceCount = Math.max(Math.ceil(count * share), 1); }};
+    };
+    const all = fallShape(COUNTS), more = fallShape(MORE_SNOW);
 
     const vAt = varyingProperty('vec2', 'dropAt'), vLook = varyingProperty('vec4', 'dropLook'), vKind = varyingProperty('vec4', 'dropKind'), vUp = varyingProperty('vec3', 'dropUp');
     const material = createMaterial();
     material.vertexNode = Fn(function(){
-      const p = attribute('place', 'vec4'), k = attribute('kind', 'vec4'), far = attribute('layer', 'float');
+      const p = attribute('place', 'vec4'), k = attribute('kind', 'vec4'), layer = attribute('layer', 'float'), far = layer.min(1.0).toVar(), byLayer = ([a, b, c]) => select(layer.lessThan(0.5), float(a), select(layer.lessThan(1.5), float(b), float(c)));
       const isFlake = k.x.lessThan(around.ice).toVar();
       const share = select(isFlake, around.rain.div(ALL_SNOW).max(0.0).sqrt().min(1.0).mul(smoothstep(0.02, 0.15, around.rain)), rainShare)
         .mul(mix(float(1.0), smoothstep(...FAR_FROM, around.rain.mul(select(isFlake, float(ALL_RAIN / ALL_SNOW), float(1.0)))), far));
       const speed = k.y.mul(3.0).floor().mul(0.25).add(0.75);
       const travel = select(isFlake, U.snow, U.rain).mul(vec3(1.0, speed, 1.0)).toVar();
-      const wider = mix(1.0, WIDER, far), box = vec3(BOX, HIGH, BOX).mul(wider).toVar();
+      const wider = byLayer(WIDER).toVar(), box = vec3(wider.mul(BOX), byLayer(HIGHER).mul(HIGH), wider.mul(BOX)).toVar();
       const turn = U.seconds.mul(k.z.mul(20.0).floor().add(10.0).mul(Math.PI / 50.0)).add(k.w.mul(6.283)).toVar();
       const sway = select(isFlake, vec3(turn.sin(), 0.0, turn.cos()).mul(0.12), vec3(0.0));
       const q = p.xyz.mul(box).add(travel).add(sway).sub(cameraPosition).div(box).fract().sub(0.5).mul(box).toVar();
@@ -122,15 +130,16 @@ export class FallingRenderer {
       const up = select(isFlake, cross(towards, side), along);
       //Most drops are small, and a few are not
       const size = select(isFlake, k.w.mul(0.8).add(0.6), k.w.mul(k.w).mul(1.3).add(0.5)).toVar();
-      const width = size.mul(select(isFlake, mix(FLAKE, FAR_FLAKE, far), mix(DROP, FAR_DROP, far))).toVar(), soft = blurAt(distance).toVar();
+      const width = size.mul(select(isFlake, byLayer(FLAKES), byLayer(DROPS))).toVar(), soft = blurAt(distance).toVar();
       const shown = width.max(pixelAt(distance).mul(THINNEST)).add(soft).toVar();
       //Flakes tumble, and are thin seen from the edge
       const length = select(isFlake, shown.mul(turn.mul(2.0).cos().abs().mul(0.45).add(0.55)), U.streak.mul(speed).mul(k.z.mul(0.7).add(0.65)));
       const falls = p.w.lessThan(share.mul(sheets.mul(U.eddy.div(MOST_EDDY).min(1.0)).sub(1.0).mul(SHEETS).add(1.0))).select(1.0, 0.0);
       const corner = q.add(side.mul(positionGeometry.x.mul(shown))).add(up.mul(positionGeometry.y.mul(length))).mul(falls);
-      const near = mix(smoothstep(0.4, 1.2, distance), smoothstep(BOX * 0.2, BOX * 0.45, distance), far);
+      const near = smoothstep(byLayer([0.4, BOX * 0.2, BOX * 0.8]), byLayer([1.2, BOX * 0.45, BOX * 1.4]), distance);
       const gone = smoothstep(wider.mul(BOX * 0.3), wider.mul(BOX * 0.5), distance).oneMinus();
-      const alpha = near.mul(gone).mul(width.div(shown).pow(select(isFlake, 0.35, 0.5))).mul(select(isFlake, float(SNOW_ALPHA), float(RAIN_ALPHA))).mul(shelter.open(q));
+      //What is far off is behind the rest of it
+      const alpha = near.mul(gone).mul(around.throughRain(distance)).mul(width.div(shown).pow(select(isFlake, 0.35, 0.5))).mul(select(isFlake, float(SNOW_ALPHA), float(RAIN_ALPHA))).mul(shelter.open(q));
       vAt.assign(positionGeometry.xy);
       //z is how it is turned in its own plane, w how out of focus, in mips
       vKind.assign(vec4(select(isFlake, 1.0, 0.0), k.w, turn.mul(0.5), soft.div(width).add(1.0).log2().mul(3.0)));
@@ -170,7 +179,8 @@ export class FallingRenderer {
       alpha.mulAssign(vLook.a);
       return vec4(color.mul(alpha), alpha);
     })();
-    const falling = createMesh(geometry, material);
+    const falling = new THREE.Group(), moreSnow = createMesh(more.shape, material);
+    falling.add(createMesh(all.shape, material), moreSnow);
 
     //Each splash: a crown of water that opens and falls back, droplets thrown up on their own arcs, and a
     //ripple. part is -1 for the crown, 0 for the ripple, and then the droplets.
@@ -272,7 +282,7 @@ export class FallingRenderer {
     const wrap = (v, size) => v - Math.floor(v / size) * size;
     const move = function(travel, seconds){
       travel.addScaledVector(velocity, seconds);
-      travel.set(wrap(travel.x, BOX * WIDER), wrap(travel.y, HIGH * WIDER * WRAP), wrap(travel.z, BOX * WIDER));
+      travel.set(wrap(travel.x, BOX * WRAP[0]), wrap(travel.y, HIGH * WRAP[1]), wrap(travel.z, BOX * WRAP[0]));
     };
     const standing = around.standOn(shelter.landing), gust = new THREE.Vector3(), moved = new THREE.Vector2();
     let clock = 0.0;
@@ -309,7 +319,9 @@ export class FallingRenderer {
       U.turns.value.set((U.turns.value.x + seconds * EDDIES[0][3]) % (4.0 * Math.PI), (U.turns.value.y + seconds * EDDIES[1][3]) % (4.0 * Math.PI));
       standing(skyDirector.globalCameraPosition, moved.set(wind.x * seconds, wind.z * seconds));
       const share = Math.sqrt(Math.min(around.most / (around.ice.value > 0.0 ? ALL_SNOW : ALL_RAIN), 1.0));
-      geometry.instanceCount = Math.max(Math.ceil(COUNT * share), 1);
+      all.fall(share);
+      more.fall(share);
+      moreSnow.visible = around.ice.value > 0.0;
       splashShapes.forEach(shape => { shape.instanceCount = Math.max(Math.ceil(SPLASHES / 2 * share), 1); });
       velocity.copy(wind).setY(-speed);
       U.rainFall.value.copy(velocity);
