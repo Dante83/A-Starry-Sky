@@ -1,4 +1,9 @@
 **Unreleased**
+* Added **rain, sleet and snow** to the WebGPU build: write `rain` (mm/h), `temperature`, `wind` and the rest to `assetManager.data.skyWeather`, and it falls when thick cloud is overhead. Roofs and arches keep it off; `userData.stopsRain` says so for glass and nets.
+* Added **lightning** to the WebGPU build, set by `skyWeather.storm`. It never flashes more than three times a second, but close strikes light the whole screen: `skyWeather.flashes` turns it down, or off at 0. Each strike sends a `starry-sky-lightning` event, ready for thunder.
+* Heavy rain and snow raise mist off the ground in the WebGPU build, with `advanced` atmospheric perspective.
+* Fixed the haze on scenery that stands still in the WebGPU build, which froze and stopped following the sun.
+* Land more than 5 km away now shows in the WebGPU build, instead of being cut off by the sky.
 * Added **meteor showers** to the WebGPU build: thirteen showers and the strays of any night, at their true rates, with colours from measured meteor spectra. On by default; `<sky-meteor-rate>` turns them up, down or off. Try `examples/meteor-showers.html`.
 * Clouds can now change while the sky runs, in the WebGPU build: write cover, type, heights, wind or the new `density` to `assetManager.data.skyCloud` and the sky follows. Weather from the-cloud-factory uses this to roll fronts in.
 * Fixed pinholes in grey middle cloud in the WebGPU build, which let the bright sky behind twinkle through.

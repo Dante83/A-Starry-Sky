@@ -15,6 +15,8 @@ import {Fn, If, float, int, ivec2, uvec2, vec2, vec3, vec4, globalId, storage, t
 import {createCloudUniforms, updateCloudUniforms, createCloudDensity, speciesValue, wrapNoiseOffset, SPECIES_BASE_FRACTIONS, SPECIES_DEPTHS, MID_CLOUD_DEPTHS} from '../nodes/cloud-density.js';
 import {createCloudMarch, mapDirection, mergeAt, resolveAt} from '../nodes/cloud-march.js';
 import {CloudShadows} from './cloud-shadows.js';
+import {PrecipitationMap} from './precipitation-map.js';
+import {rainAround} from '../nodes/rain-around.js';
 import {skyContext} from '../context.js';
 
 const TAA_BLEND = 0.30;
@@ -78,6 +80,8 @@ export class CloudRenderer {
     const D = createCloudDensity(C);
     const shadows = new CloudShadows(skyDirector, C, D);
     this.groundShadow = shadows.groundShadow;
+    //Where it rains under them, and the mean light of three skies: see precipitation-map.js and ambient above
+    const precipitation = this.precipitation = new PrecipitationMap(skyDirector, C, D);
 
     const RESOLVE_SIZE = skyDirector.cloudMapSize, MARCH_SIZE = RESOLVE_SIZE / 2;
     //1 / side^2 of the texels on screen are marched each frame, 1 / offscreenSide^2 of the
@@ -89,6 +93,9 @@ export class CloudRenderer {
 
     const ground = data.skyLighting.groundColor;
     const ambientBuffer = new THREE.StorageBufferAttribute(new Float32Array(12), 4);
+    Object.assign(this, {ambient: ambientBuffer, cloudUniforms: C, cloudDensity: D});
+    const around = rainAround(skyDirector);
+    around.follow(precipitation, ambientBuffer);
     const M = {
       steps: uniform(clouds.numberOfRayMarchSteps + 0.0),
       groundAlbedo: uniform(new THREE.Vector3(...[ground.red, ground.green, ground.blue].map(c => Math.pow(c / 255.0, 2.2)))),
@@ -259,6 +266,8 @@ export class CloudRenderer {
       M.historyBlend.value = historyUsable ? TAA_BLEND : 1.0;
 
       shadows.tick();
+      precipitation.tick();
+      around.tick(t);
       const variant = selectVariant();
       renderer.compute(ambientPasses[index]);
       if(frame % TINT_INTERVAL === 0) readTint();

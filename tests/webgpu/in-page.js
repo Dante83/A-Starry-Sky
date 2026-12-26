@@ -37,6 +37,11 @@ window.HARNESS = {
       wanted.rate = meteors ? meteors.rate : 0;
       wanted.faintest = meteors?.faintest ?? 99;
     }
+    if(s.weather){
+      const clouds = director.renderers.cloudRenderer, {wind, ...rest} = s.weather, settings = clouds.precipitation.weather.settings;
+      Object.assign(settings, rest);
+      if(wind) settings.wind.set(...wind);
+    }
     const aim = function(){
       const list = [];
       for(let o = 0; o < batch.length; o += 176){
@@ -52,6 +57,8 @@ window.HARNESS = {
     const step = async function(i){
       //A fixed clock, whatever time the page took to load.
       const t = 100000 + i * 16 + (i > frames - 6 ? jump : 0);
+      //strike: {x, z, bolt, frames}: lightning that many frames before the picture
+      if(s.strike && i === frames - (s.strike.frames ?? 4)) director.renderers.lightningRenderer.strike(s.strike);
       component.tick(t, 16);
       if(target){
         const [x, y, z] = target.p;
@@ -149,6 +156,16 @@ window.HARNESS = {
       });
     };
     hook();
+    //Reading the scene's depth splits the frame's pass in two. Without this the second half's start
+    //would overwrite the first's, and only the second half would be counted.
+    const copy = backend.copyFramebufferToTexture;
+    backend.copyFramebufferToTexture = function(texture, context){
+      const pass = this.get(context), writes = pass.currentPass && pass.descriptor.timestampWrites;
+      if(!writes) return copy.apply(this, arguments);
+      pass.descriptor.timestampWrites = {querySet: writes.querySet, endOfPassWriteIndex: writes.endOfPassWriteIndex};
+      copy.apply(this, arguments);
+      pass.descriptor.timestampWrites = writes;
+    };
     const begin = name => { current = name; };
     const end = () => { current = 'other'; };
     this.wrap(director, begin, end);

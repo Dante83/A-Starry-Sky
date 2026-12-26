@@ -51,15 +51,16 @@ export function createBodyQuad(angularDiameter, black){
     return vec3(quad.toLocal.mul(hit).xy.div(side).add(0.5), along);
   });
 
-  //over(sky, body, falloff) blends in encoded values. Call it outside any branch.
-  quad.composite = function(encoded, direction, corona, over){
+  //over(sky, body, falloff) blends in encoded values. Call it outside any branch. weather, if any, does to
+  //the picture what was done to the sky round it, or the square shows as a circle in rain and lightning.
+  quad.composite = function(encoded, direction, corona, over, weather = light => light){
     const at = locate(direction).toVar();
     const flipped = vec2(at.x, at.y.oneMinus()).toVar();
     const dx = dFdx(flipped).toVar(), dy = dFdy(flipped).toVar();
     const inside = at.x.min(at.y).greaterThanEqual(0.0).and(at.x.max(at.y).lessThanEqual(1.0)).and(at.z.greaterThan(1.0));
     If(quad.shown.greaterThan(0.5).and(inside), function(){
       const texel = quad.image.sample(flipped).grad(dx, dy).toVar();
-      const light = corona ? texel.rgb.add(texel.a) : texel.rgb;
+      const light = weather(corona ? texel.rgb.add(texel.a) : texel.rgb);
       const falloff = smoothstep(0.0, 1.0, float(Math.SQRT1_2).sub(at.xy.distance(vec2(0.5)).mul(2.7).sub(0.8).min(1.0)));
       encoded.assign(over(encoded, linearTosRGB(skyToneMap(light)), falloff));
     });

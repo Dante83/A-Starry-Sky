@@ -4,10 +4,14 @@
 //The GLSL hides the sun and moon in THREE.Fog's colour and distances and unpacks them at every
 //vertex. Everything it derives there is the same for the whole frame, so it is done here once.
 import * as THREE from 'three/webgpu';
-import {float, vec3, vec4, cameraPosition, mix, output, positionView, positionWorld, uniform} from 'three/tsl';
+import {float, vec3, vec4, cameraPosition, mix, output, positionView, positionWorld, renderGroup, uniform as objectUniform} from 'three/tsl';
 import {sRGBToLinear, linearTosRGB} from '../nodes/atmosphere-functions.js';
+import {rainAround} from '../nodes/rain-around.js';
 import {skyToneMap} from '../nodes/tonemap.js';
 
+//One lot for the whole frame: three does not refresh an object's own uniforms while it stands still,
+//and the haze on the land would stop following the sun.
+const uniform = value => objectUniform(value).setGroup(renderGroup);
 const FOG_EXPOSURE = 0.012;
 const SUN_EE = 1300.0;
 const CUTOFF_ANGLE = 1.6110731556870734, STEEPNESS = 1.5;
@@ -60,7 +64,10 @@ export class FogRenderer {
     };
     const air = scatteredFrom(sunDirection, sunLight).add(scatteredFrom(moonDirection, moonLight))
       .div(vec3(...extinction.map(v => Math.max(v, 1e-9)))).mul(through.oneMinus()).mul(FOG_EXPOSURE).max(0.0);
-    scene.fogNode = vec4(skyToneMap(air.add(output.rgb.mul(through))), output.a);
+    const land = air.add(output.rgb.mul(through));
+    const clouds = skyDirector.assetManager.data.skyCloud.cloudsEnabled;
+    const around = clouds && rainAround(skyDirector);
+    scene.fogNode = vec4(skyToneMap(clouds ? around.inMist(around.behind(land, offset.length()), offset.length(), view.y, positionWorld) : land), output.a);
 
     //What reaches us from a source, reddened by the air mass it crosses (Kasten and Young 1989)
     const arriving = function(cosZenith, EE){

@@ -72,7 +72,12 @@ for(const name of names) for(const build of builds){
     const image = await evaluate('HARNESS.image');
     fs.writeFileSync(path.join(out, `${name}-${build}.png`), Buffer.from(image.slice(image.indexOf(',') + 1), 'base64'));
     console.log(`${name} ${build}: ${JSON.stringify(result)}`);
-    if(args.eval) console.log(JSON.stringify(await evaluate(fs.readFileSync(args.eval, 'utf8'))));
+    //What the script returns is printed; a picture in its .image is saved beside the others.
+    if(args.eval){
+      const {image: picture, ...said} = Object(await evaluate(fs.readFileSync(args.eval, 'utf8')));
+      if(picture) fs.writeFileSync(path.join(out, `${name}-${build}-eval.png`), Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'));
+      console.log(JSON.stringify(said));
+    }
   }
   catch(e){ failed = true; console.log(`${name} ${build}: FAILED ${e.message}`); }
   const seen = new Set(log.filter(l => args.verbose || /^\[(error|warning|exception|assert)/.test(l)).filter(l => !/favicon/.test(l)));
