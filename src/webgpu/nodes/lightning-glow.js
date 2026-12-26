@@ -12,17 +12,17 @@ import {If, Loop, float, renderGroup, smoothstep, uniform, vec3} from 'three/tsl
 const glows = new WeakMap();
 //Meters over which it fades inside a cloud, how much of what hides sunlight hides this, for it finds its way
 //round, and the source's own size
-const REACH = 2600.0, HIDES = 0.012, SOURCE = 1250.0;
+const REACH = 2200.0, HIDES = 0.012, SOURCE = 520.0;
 //Steps in front of the strike's neighbourhood, and in it, which is this many meters to each side
 const BEFORE = 4, WITHIN = 24, NEIGHBOURHOOD = 3000.0;
-const BRIGHTNESS = 0.06;
+const BRIGHTNESS = 0.03;
 //How wide the light it leaves in the hazy air is, in radians and meters, and how strong; and the same for the rain
-const HAZE = [0.035, 250.0, 0.045], RAIN = [0.3, 0.0, 0.6];
+const HAZE = [0.03, 200.0, 0.03], RAIN = [0.3, 0.0, 0.6];
 
 export function lightningGlow(skyDirector){
   if(glows.has(skyDirector)) return glows.get(skyDirector);
   const shared = value => uniform(value).setGroup(renderGroup);
-  const glow = {at: shared(new THREE.Vector3(0.0, 2000.0, 1e6)), cloud: shared(new THREE.Vector3()), bolt: shared(0.0), boltScale: shared(1.0), leader: shared(0.0), grown: shared(0.0), boltFrom: shared(new THREE.Vector3()),
+  const glow = {at: shared(new THREE.Vector3(0.0, 2000.0, 1e6)), cloud: shared(new THREE.Vector3()), bolt: shared(0.0), boltScale: shared(1.0), leader: shared(0.0), forks: shared(0.0), grown: shared(0.0), boltFrom: shared(new THREE.Vector3()),
     tip: shared(new THREE.Vector3(0.0, 2000.0, 1e6)), air: shared(new THREE.Vector3())};
   //The place on the bolt that comes nearest to a line of sight, and to a point
   const run = () => glow.tip.sub(glow.at).toVar();

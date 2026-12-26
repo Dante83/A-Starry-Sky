@@ -39,15 +39,20 @@ export class AtmosphereRenderer {
         sky.addAssign(ice ? halos.mul(ice.a.mul(ice.a).mul(15.0).min(1.5).add(0.1)) : halos);
       }
       if(data.skyAurora.auroraEnabled) sky.addAssign(S.aurora(direction).mul(through));
+      let onSun, onMoon;
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
-        sky.assign(sky.mul(cloud.a.oneMinus()).add(cloud.rgb).add(lightningGlow(skyDirector).on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r)));
-        sky.assign(rainAround(skyDirector).behindSky(sky, direction.y));
-        sky.addAssign(lightningGlow(skyDirector).haze(direction));
+        const glow = lightningGlow(skyDirector), around = rainAround(skyDirector);
+        const flash = glow.on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r).toVar(), haze = glow.haze(direction).toVar();
+        const weather = light => around.behindSky(light.add(flash), direction.y).add(haze);
+        sky.assign(weather(sky.mul(cloud.a.oneMinus()).add(cloud.rgb)));
+        //The moon brings the sky round it along, the sun only its own light
+        onMoon = weather;
+        onSun = light => light.mul(around.throughSky(direction.y));
       }
       const encoded = linearTosRGB(skyToneMap(sky)).add(blueNoiseAt(T.blueNoise, U.blueNoiseOffset).rgb.sub(0.5).div(128.0)).clamp(0.0, 1.0).toVar();
-      sunQuad.composite(encoded, direction, true, added);
-      moonQuad.composite(encoded, direction, false, faded);
+      sunQuad.composite(encoded, direction, true, added, onSun);
+      moonQuad.composite(encoded, direction, false, faded, onMoon);
       //The renderer encodes to sRGB at the very end, so hand it the light that encodes to this.
       return vec4(sRGBToLinear(encoded), 1.0);
     });

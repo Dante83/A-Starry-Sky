@@ -50,7 +50,8 @@ export function rainAround(skyDirector){
   const behindSky = (color, up) => behind(color, U.base.div(up.max(1e-3)).min(FURTHEST), MISTIER_SKY);
 
   const throughRain = meters => stops.mul(MISTIER_SKY).mul(meters).negate().exp();
-  const around = {flash: U.flash, throughRain, sky, cover, rain, ice: U.ice, behind, behindSky, falling: false, tick(){}};
+  const throughSky = up => throughRain(U.base.div(up.max(1e-3)).min(FURTHEST));
+  const around = {flash: U.flash, throughRain, throughSky, sky, cover, rain, ice: U.ice, behind, behindSky, falling: false, tick(){}};
   around.follow = function({map, uvAt, weather}, ambient){
     const out = storage(buffer, 'vec4', 1), light = storage(ambient, 'vec4', 3).toReadOnly();
     const pass = Fn(function(){
