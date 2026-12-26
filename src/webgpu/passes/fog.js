@@ -66,7 +66,8 @@ export class FogRenderer {
       .div(vec3(...extinction.map(v => Math.max(v, 1e-9)))).mul(through.oneMinus()).mul(FOG_EXPOSURE).max(0.0);
     const land = air.add(output.rgb.mul(through));
     const clouds = skyDirector.assetManager.data.skyCloud.cloudsEnabled;
-    scene.fogNode = vec4(skyToneMap(clouds ? rainAround(skyDirector).behind(land, offset.length()) : land), output.a);
+    const around = clouds && rainAround(skyDirector);
+    scene.fogNode = vec4(skyToneMap(clouds ? around.inMist(around.behind(land, offset.length()), offset.length(), view.y, positionWorld) : land), output.a);
 
     //What reaches us from a source, reddened by the air mass it crosses (Kasten and Young 1989)
     const arriving = function(cosZenith, EE){

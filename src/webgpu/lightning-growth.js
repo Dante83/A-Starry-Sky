@@ -17,7 +17,12 @@ const CLOUD = {cells: 34, eta: [3.8, 5.0], pull: 0.14, most: 600, layer: 4};
 //How far a place strays from its cell, and pieces from straight, each time they are cut in two
 //Side shoots shorter than this many steps are left out: they are too faint to see, and only look like fur
 const TWIG = 4;
+//How likely a step that turns back on the one before is, against one that goes on: or it folds over itself
+const BACK = 0.04, ASIDE = 0.45;
 const STRAY = 0.42, CROOKED = 0.17;
+//What is kept of a step back the way it came, and of steps to the side: seen from the end, a wide swing looks
+//like a fold
+const BACKWARDS = 0.15, SIDEWAYS = 0.7;
 
 function* grow(random, {eta: [low, high], pull, most, layer}, wanted, done){
   const eta = low + (high - low) * random();
@@ -35,9 +40,17 @@ function* grow(random, {eta: [low, high], pull, most, layer}, wanted, done){
       if(taken.has(name) || waiting.has(name) || (layer && Math.abs(Y) > layer)) continue;
       let field = 0.0;
       for(const o of cells) field += 1.0 - 0.5 / Math.hypot(o.x - X, o.y - Y, o.z - Z);
-      waiting.set(name, {x: X, y: Y, z: Z, field, parent: cell});
+      const place = {x: X, y: Y, z: Z, field, parent: cell};
+      place.eases = eases(place);
+      waiting.set(name, place);
     }
     return cell;
+  };
+  const eases = function({x, y, z, parent: p}){
+    if(!p.parent) return 1.0;
+    const a = [x - p.x, y - p.y, z - p.z], b = [p.x - p.parent.x, p.y - p.parent.y, p.z - p.parent.z];
+    const turn = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
+    return turn < -0.1 ? BACK : turn < 0.4 ? ASIDE : 1.0;
   };
   let last = add(0, 0, 0, null);
   while(!done(last) && cells.length < most){
@@ -47,7 +60,7 @@ function* grow(random, {eta: [low, high], pull, most, layer}, wanted, done){
       c.total = c.field / cells.length + pull * wanted(c);
       least = Math.min(least, c.total); greatest = Math.max(greatest, c.total);
     }
-    for(const c of list) sum += c.odds = ((c.total - least) / (greatest - least || 1.0)) ** eta;
+    for(const c of list) sum += c.odds = ((c.total - least) / (greatest - least || 1.0)) ** eta * c.eases;
     let at = random() * sum, chosen = list[list.length - 1];
     for(const c of list) if((at -= c.odds) <= 0.0){ chosen = c; break; }
     last = add(chosen.x, chosen.y, chosen.z, chosen.parent);
@@ -56,8 +69,15 @@ function* grow(random, {eta: [low, high], pull, most, layer}, wanted, done){
   return done(last) ? {cells, last} : null;
 }
 
-function finish(random, cells, ends, size, share, cuts){
-  for(const c of cells) c.at = c.parent ? [c.x, c.y, c.z].map(v => (v + (random() - 0.5) * 2.0 * STRAY) / size) : [0.0, 0.0, 0.0];
+function finish(random, cells, ends, size, share, cuts, axis, way){
+  //axis and way: which of x, y and z it runs along, and to which side
+  for(const c of cells){
+    c.raw = c.parent ? [c.x, c.y, c.z].map(v => (v + (random() - 0.5) * 2.0 * STRAY) / size) : [0.0, 0.0, 0.0];
+    c.at = c.parent ? c.raw.map(function(v, i){ const d = v - c.parent.raw[i]; return c.parent.at[i] + d * (i !== axis ? SIDEWAYS : d * way < 0.0 ? BACKWARDS : 1.0); }) : [0.0, 0.0, 0.0];
+  }
+  //That took it further along than it should go
+  const far = Math.abs(ends[0].at[axis]);
+  for(const c of cells) c.at[axis] /= far;
   //What grew out of each place, itself included
   for(let i = cells.length - 1; i >= 0; --i){ ++cells[i].below; if(cells[i].parent) cells[i].parent.below += cells[i].below; }
   const ways = ends.map(function(end){ const way = []; for(let c = end; c; c = c.parent){ c.main = true; way.unshift(c.at); } return way; });
@@ -90,7 +110,7 @@ export function* growToGround(random = Math.random){
   const size = GROUND.cells;
   let grown = null;
   while(!grown) grown = yield* grow(random, GROUND, c => -c.y / size, c => c.y <= -size);
-  return finish(random, grown.cells, [grown.last], size, 0.35, 2);
+  return finish(random, grown.cells, [grown.last], size, 0.35, 2, 1, -1);
 }
 export function* growInCloud(random = Math.random){
   //Each side as the ground's, but across, and one after the other: together, one starves the other
@@ -98,7 +118,7 @@ export function* growInCloud(random = Math.random){
   for(const side of [1, -1]){
     let grown = null;
     while(!grown) grown = yield* grow(random, CLOUD, c => side * c.x / size, c => side * c.x >= size);
-    sides.push(finish(random, grown.cells, [grown.last], size, 0.3, 3));
+    sides.push(finish(random, grown.cells, [grown.last], size, 0.3, 3, 0, side));
   }
   return {pieces: sides[0].pieces.concat(sides[1].pieces).sort((a, b) => b[2] - a[2]), main: [sides[0].main[0], sides[1].main[0]]};
 }

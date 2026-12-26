@@ -15,21 +15,26 @@ import {skyToneMap} from '../nodes/tonemap.js';
 import {Shelter} from './shelter.js';
 import {Flakes, TILES} from './flakes.js';
 
-const NEAR_COUNT = 40000, FAR_COUNT = 36000;
+const NEAR_COUNT = 72000, FAR_COUNT = 80000;
 //Meters across and high, and how much wider the far box is. The travel of the wind and of the fall
 //wraps at WRAP far boxes, and every speed is a whole number of quarters of the mean, so that the wrap
 //does not show.
 const BOX = 24.0, HIGH = 16.0, WIDER = 3, WRAP = 4;
-//All of them are falling by this rate, mm/h; fewer in less. The far ones join in from FAR_FROM.
-const ALL_RAIN = 10.0, ALL_SNOW = 1.0, FAR_FROM = [0.5, 8.0];
+//All of them are falling by this rate, mm/h, a cloudburst or a blizzard; fewer in less. The far ones join in from FAR_FROM.
+const ALL_RAIN = 24.0, ALL_SNOW = 3.0, FAR_FROM = [0.5, 8.0];
 //Rain at its real speed looks slow on a screen (David, 2026-12-25)
 const RUSH = 1.6;
 //Half widths in meters, and the length of a streak in seconds of its fall. A far streak is several drops.
-const DROP = 0.002, FAR_DROP = 0.008, FLAKE = 0.011, STREAK_SECONDS = 0.045;
+const DROP = 0.002, FAR_DROP = 0.008, FLAKE = 0.017, FAR_FLAKE = 0.036, STREAK_SECONDS = 0.045;
 //Never thinner on screen than this many pixels to each side: fainter instead
 const THINNEST = 0.9;
 //Wind near the ground, against wind at 10 m
 const NEAR_GROUND = 0.5;
+//Gusts: how much of the wind they are if nobody says, and the eddies in them that whip it about, which cross
+//it as waves: [the way they run, meters long, the way they push, radians a second]. m/s at the most.
+const GUSTY = 0.45, EDDIES = [[[0.8, 0.2, 0.6], 13.0, [-0.6, 0.0, 0.8], 1.7], [[-0.6, 0.45, 0.8], 8.0, [0.8, 0.0, 0.6], 2.6]], EDDY_SHARE = 0.45, MOST_EDDY = 4.5, FLAKE_EDDY = 0.45;
+//How uneven the wind leaves it: sheets of rain, and gaps between them
+const SHEETS = 0.3;
 const RAIN_ALPHA = 0.9, SNOW_ALPHA = 1.0;
 //A little over what the light there would give, or grey rain on grey land could not be seen
 const BRIGHTER = 1.35, SNOW_BRIGHTER = 1.25;
@@ -37,9 +42,11 @@ const BRIGHTER = 1.35, SNOW_BRIGHTER = 1.25;
 const FOCUS = 5.0, BLUR = 0.0016;
 //Splashes: how many at once and over how many meters, seconds each lasts, droplets in each, their half
 //width and how fast they leave, meters a second up and out. The ring they leave spreads this far.
-const SPLASHES = 7000, SPLASH_BOX = 22.0, SPLASH_SECONDS = 0.28, DROPLETS = 6, DROPLET = 0.0032, UP = [0.7, 1.8], OUT = [0.15, 0.7], RING = 0.06;
+const SPLASHES = 16000, SPLASH_BOX = 22.0, SPLASH_WIDER = 2.4, FAR_SPLASH = 1.7, SPLASH_SECONDS = 0.28, DROPLETS = 6, DROPLET = 0.0032, UP = [0.7, 1.8], OUT = [0.15, 0.7], RING = 0.06;
 //The crown of water it throws up: meters across and high, its share of the splash's life, and pieces round it
-const CROWN = 0.02, CROWN_HIGH = 0.026, CROWN_LIFE = 0.5, CROWN_SIDES = 24;
+const CROWN = 0.02, CROWN_HIGH = 0.026, CROWN_LIFE = 0.5, CROWN_SIDES = 12;
+//Droplets and sides of those further out, which are a few pixels across
+const FAR_DROPLETS = 2, FAR_SIDES = 5;
 const GRAVITY = 9.81;
 
 export class FallingRenderer {
@@ -47,7 +54,7 @@ export class FallingRenderer {
     const settings = skyDirector.renderers.cloudRenderer.precipitation.weather.settings;
     const around = rainAround(skyDirector), shelter = new Shelter(skyDirector);
     //World frame from here on
-    const U = {rain: uniform(new THREE.Vector3()), snow: uniform(new THREE.Vector3()), rainWay: uniform(new THREE.Vector3(0, -1, 0)),
+    const U = {rain: uniform(new THREE.Vector3()), snow: uniform(new THREE.Vector3()), rainFall: uniform(new THREE.Vector3(0, -9, 0)), eddy: uniform(0.0), turns: uniform(new THREE.Vector2()),
       streak: uniform(0.3), seconds: uniform(0.0), splash: uniform(0.0)};
     const pixelAt = distance => distance.mul(2.0).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y));
     const onScreen = q => cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(q.add(cameraPosition), 1.0)));
@@ -72,11 +79,12 @@ export class FallingRenderer {
     const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2, 2));
     const place = new Float32Array(COUNT * 4), kind = new Float32Array(COUNT * 4), layer = new Float32Array(COUNT);
     for(let i = 0; i < COUNT * 4; ++i){ place[i] = Math.random(); kind[i] = Math.random(); }
-    for(let i = 0; i < COUNT; ++i){
-      const far = i >= NEAR_COUNT;
-      layer[i] = far ? 1 : 0;
-      //Each one's turn to fall is even, so the number falling follows the rate
-      place[i * 4 + 3] = far ? (i - NEAR_COUNT + 0.5) / FAR_COUNT : (i + 0.5) / NEAR_COUNT;
+    for(let i = 0, near = 0, far = 0; i < COUNT; ++i){
+      //Each one's turn to fall is even, so the number falling follows the rate, and those of both boxes are in
+      //order of it, so that the rest need not be drawn at all
+      const isFar = (far + 0.5) / FAR_COUNT < (near + 0.5) / NEAR_COUNT;
+      layer[i] = isFar ? 1 : 0;
+      place[i * 4 + 3] = isFar ? (far++ + 0.5) / FAR_COUNT : (near++ + 0.5) / NEAR_COUNT;
     }
     geometry.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4));
     geometry.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 4));
@@ -96,23 +104,33 @@ export class FallingRenderer {
       const turn = U.seconds.mul(k.z.mul(20.0).floor().add(10.0).mul(Math.PI / 50.0)).add(k.w.mul(6.283)).toVar();
       const sway = select(isFlake, vec3(turn.sin(), 0.0, turn.cos()).mul(0.12), vec3(0.0));
       const q = p.xyz.mul(box).add(travel).add(sway).sub(cameraPosition).div(box).fract().sub(0.5).mul(box).toVar();
+      //Eddies carry it to and fro. Each pushes across the way it runs, so nothing bunches up but by SHEETS.
+      const world = q.add(cameraPosition).toVar(), pushed = vec3(0.0).toVar(), blown = vec3(0.0).toVar(), eddy = U.eddy.mul(select(isFlake, float(FLAKE_EDDY), 1.0)).toVar();
+      const sheets = float(0.0).toVar();
+      EDDIES.forEach(function([way, meters, push, rate], i){
+        const phase = world.dot(vec3(...way)).mul(2.0 * Math.PI / meters).add(i ? U.turns.y : U.turns.x).toVar(), size = eddy.mul(i ? 0.4 : 0.6);
+        pushed.addAssign(vec3(...push).mul(phase.sin().mul(size).div(rate)));
+        blown.addAssign(vec3(...push).mul(phase.cos().mul(size)));
+        sheets.addAssign(phase.mul(0.5).sin().mul(0.5));
+      });
+      q.addAssign(pushed);
       const distance = q.length().toVar(), towards = q.div(distance.max(1e-3)).toVar();
       //A streak lies along its fall; a flake faces us
-      const along = select(isFlake, vec3(0.0, 1.0, 0.0), U.rainWay).toVar();
+      const along = select(isFlake, vec3(0.0, 1.0, 0.0), U.rainFall.mul(vec3(1.0, speed, 1.0)).add(blown).normalize()).toVar();
       const side = cross(along, towards).toVar();
       side.divAssign(side.length().max(1e-3));
       const up = select(isFlake, cross(towards, side), along);
       //Most drops are small, and a few are not
       const size = select(isFlake, k.w.mul(0.8).add(0.6), k.w.mul(k.w).mul(1.3).add(0.5)).toVar();
-      const width = size.mul(select(isFlake, float(FLAKE), mix(DROP, FAR_DROP, far))).toVar(), soft = blurAt(distance).toVar();
+      const width = size.mul(select(isFlake, mix(FLAKE, FAR_FLAKE, far), mix(DROP, FAR_DROP, far))).toVar(), soft = blurAt(distance).toVar();
       const shown = width.max(pixelAt(distance).mul(THINNEST)).add(soft).toVar();
       //Flakes tumble, and are thin seen from the edge
       const length = select(isFlake, shown.mul(turn.mul(2.0).cos().abs().mul(0.45).add(0.55)), U.streak.mul(speed).mul(k.z.mul(0.7).add(0.65)));
-      const falls = p.w.lessThan(share).select(1.0, 0.0);
+      const falls = p.w.lessThan(share.mul(sheets.mul(U.eddy.div(MOST_EDDY).min(1.0)).sub(1.0).mul(SHEETS).add(1.0))).select(1.0, 0.0);
       const corner = q.add(side.mul(positionGeometry.x.mul(shown))).add(up.mul(positionGeometry.y.mul(length))).mul(falls);
       const near = mix(smoothstep(0.4, 1.2, distance), smoothstep(BOX * 0.2, BOX * 0.45, distance), far);
       const gone = smoothstep(wider.mul(BOX * 0.3), wider.mul(BOX * 0.5), distance).oneMinus();
-      const alpha = near.mul(gone).mul(width.div(shown).sqrt()).mul(select(isFlake, float(SNOW_ALPHA), float(RAIN_ALPHA))).mul(shelter.open(q));
+      const alpha = near.mul(gone).mul(width.div(shown).pow(select(isFlake, 0.35, 0.5))).mul(select(isFlake, float(SNOW_ALPHA), float(RAIN_ALPHA))).mul(shelter.open(q));
       vAt.assign(positionGeometry.xy);
       //z is how it is turned in its own plane, w how out of focus, in mips
       vKind.assign(vec4(select(isFlake, 1.0, 0.0), k.w, turn.mul(0.5), soft.div(width).add(1.0).log2().mul(3.0)));
@@ -156,29 +174,33 @@ export class FallingRenderer {
 
     //Each splash: a crown of water that opens and falls back, droplets thrown up on their own arcs, and a
     //ripple. part is -1 for the crown, 0 for the ripple, and then the droplets.
-    const quad = new THREE.PlaneGeometry(2, 2), parts = DROPLETS + 1, ROUND = CROWN_SIDES + 1;
-    const corners = new Float32Array((parts * 4 + ROUND * 2) * 3), part = new Float32Array(parts * 4 + ROUND * 2), index = [];
-    for(let i = 0; i < parts; ++i){
-      corners.set(quad.attributes.position.array, i * 12);
-      part.fill(i, i * 4, i * 4 + 4);
-      quad.index.array.forEach(v => { index.push(v + i * 4); });
-    }
-    for(let i = 0; i < ROUND; ++i){
-      const v = parts * 4 + i * 2, angle = i / CROWN_SIDES * 2.0 * Math.PI;
-      //x and z the way out, y 0 at the ground and 1 at the rim, some points higher than others
-      const high = 0.75 + 0.2 * Math.cos(angle * 8.0) + 0.15 * Math.sin(angle * 3.0 + 1.0);
-      corners.set([Math.cos(angle), 0, Math.sin(angle), Math.cos(angle), high, Math.sin(angle)], v * 3);
-      part.fill(-1, v, v + 2);
-      if(i < CROWN_SIDES) index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
-    }
-    const splashGeometry = new THREE.InstancedBufferGeometry();
-    splashGeometry.setAttribute('position', new THREE.BufferAttribute(corners, 3));
-    splashGeometry.setAttribute('part', new THREE.BufferAttribute(part, 1));
-    splashGeometry.setIndex(index);
-    const seed = new Float32Array(SPLASHES * 2);
-    for(let i = 0; i < SPLASHES; ++i){ seed[i * 2] = i; seed[i * 2 + 1] = Math.random(); }
-    splashGeometry.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 2));
-    splashGeometry.instanceCount = SPLASHES;
+    const quad = new THREE.PlaneGeometry(2, 2);
+    const splashShape = function(far, droplets, sides){
+      const parts = droplets + 1, around = sides + 1, corners = new Float32Array((parts * 4 + around * 2) * 3), part = new Float32Array(parts * 4 + around * 2), index = [];
+      for(let i = 0; i < parts; ++i){
+        corners.set(quad.attributes.position.array, i * 12);
+        part.fill(i, i * 4, i * 4 + 4);
+        quad.index.array.forEach(v => { index.push(v + i * 4); });
+      }
+      for(let i = 0; i < around; ++i){
+        const v = parts * 4 + i * 2, angle = i / sides * 2.0 * Math.PI;
+        //x and z the way out, y 0 at the ground and 1 at the rim, some points higher than others
+        const high = 0.75 + 0.2 * Math.cos(angle * sides * 0.5) + 0.15 * Math.sin(angle * 3.0 + 1.0);
+        corners.set([Math.cos(angle), 0, Math.sin(angle), Math.cos(angle), high, Math.sin(angle)], v * 3);
+        part.fill(-1, v, v + 2);
+        if(i < sides) index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      }
+      const shape = new THREE.InstancedBufferGeometry();
+      shape.setAttribute('position', new THREE.BufferAttribute(corners, 3));
+      shape.setAttribute('part', new THREE.BufferAttribute(part, 1));
+      shape.setIndex(index);
+      //Even ones are near and odd ones far
+      const seed = new Float32Array(SPLASHES);
+      for(let i = 0; i < SPLASHES / 2; ++i){ seed[i * 2] = i * 2 + far; seed[i * 2 + 1] = Math.random(); }
+      shape.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 2));
+      return shape;
+    };
+    const splashShapes = [splashShape(0, DROPLETS, CROWN_SIDES), splashShape(1, FAR_DROPLETS, FAR_SIDES)];
     const vPart = varyingProperty('vec4', 'splashPart'), vOut = varyingProperty('vec3', 'splashOut');
     const splashMaterial = createMaterial();
     splashMaterial.vertexNode = Fn(function(){
@@ -186,7 +208,9 @@ export class FallingRenderer {
       //Each time round it lands somewhere else
       const clock = U.splash.add(seed.y).toVar(), age = clock.fract().toVar();
       const luck = n => hash(seed.x.mul(17.0).add(clock.floor().mul(7919.0)).add(n));
-      const across = vec2(luck(1), luck(2)).mul(SPLASH_BOX).sub(cameraPosition.xz).div(SPLASH_BOX).fract().sub(0.5).mul(SPLASH_BOX).toVar();
+      //Every other one is further out, and bigger, for it stands for several
+      const isFar = seed.x.mod(2.0).greaterThan(0.5).toVar(), box = select(isFar, float(SPLASH_BOX * SPLASH_WIDER), float(SPLASH_BOX)).toVar(), bigger = select(isFar, float(FAR_SPLASH), 1.0).toVar();
+      const across = vec2(luck(1), luck(2)).mul(box).sub(cameraPosition.xz).div(box).fract().sub(0.5).mul(box).toVar();
       const land = shelter.landing(across).toVar(), distance = land.xyz.length().toVar();
       const falls = seed.x.add(0.5).div(SPLASHES).lessThan(rainShare.mul(around.ice.oneMinus())).and(land.w.greaterThan(0.5)).select(1.0, 0.0);
       const isRing = part.lessThan(0.5).toVar(), seconds = age.mul(SPLASH_SECONDS).toVar();
@@ -195,19 +219,19 @@ export class FallingRenderer {
       const out = vec2(way.cos(), way.sin()).mul(seconds.mul(mix(OUT[0], OUT[1], luck(part.add(9.0)))));
       const at = land.xyz.add(vec3(out.x, rise, out.y).mul(select(isRing, 0.0, 1.0))).toVar();
       const towards = at.div(at.length().max(1e-3)).toVar(), side = cross(vec3(0.0, 1.0, 0.0), towards).normalize().toVar(), up = cross(towards, side);
-      const shown = pixelAt(distance).mul(THINNEST).max(force.mul(force).mul(0.9).add(0.45).mul(DROPLET)).toVar(), c = positionGeometry;
+      const shown = pixelAt(distance).mul(THINNEST).max(force.mul(force).mul(0.9).add(0.45).mul(DROPLET).mul(bigger)).toVar(), c = positionGeometry;
       const droplet = side.mul(c.x.mul(shown)).add(up.mul(c.y.mul(shown)));
-      const ring = vec3(c.x, 0.0, c.y).mul(age.sqrt().mul(RING));
+      const ring = vec3(c.x, 0.0, c.y).mul(age.sqrt().mul(RING).mul(bigger));
       //The crown opens, leans outwards, and is gone before the droplets land
-      const isCrown = part.lessThan(-0.5).toVar(), t = age.div(CROWN_LIFE).min(1.0).toVar(), big = luck(5).mul(0.7).add(0.65).toVar();
+      const isCrown = part.lessThan(-0.5).toVar(), t = age.div(CROWN_LIFE).min(1.0).toVar(), big = luck(5).mul(0.7).add(0.65).mul(bigger).toVar();
       const height = t.mul(t.oneMinus()).mul(4.0).mul(CROWN_HIGH).mul(big).mul(c.y);
       const wide = t.sqrt().mul(0.65).add(0.35).mul(CROWN).mul(big).add(height.mul(0.5));
       const crown = vec3(c.x.mul(wide), height, c.z.mul(wide));
       //A little nearer than the ground it lies on
       const q = select(isCrown, land.xyz.add(crown), at.add(select(isRing, ring, droplet))).mul(0.995).mul(falls);
-      const fade = smoothstep(SPLASH_BOX * 0.25, SPLASH_BOX * 0.5, distance).oneMinus().mul(smoothstep(0.3, 0.8, distance)).toVar();
-      const thin = float(CROWN).div(pixelAt(distance).mul(2.0)).min(1.0);
-      fade.mulAssign(select(isCrown, t.oneMinus().sqrt().mul(thin), select(isRing, age.oneMinus().mul(thin), age.oneMinus().sqrt().mul(float(DROPLET).div(shown).sqrt()))));
+      const fade = smoothstep(box.mul(0.25), box.mul(0.5), distance).oneMinus().mul(select(isFar, smoothstep(SPLASH_BOX * 0.2, SPLASH_BOX * 0.4, distance), smoothstep(0.3, 0.8, distance))).toVar();
+      const thin = bigger.mul(CROWN).div(pixelAt(distance).mul(2.0)).min(1.0);
+      fade.mulAssign(select(isCrown, t.oneMinus().sqrt().mul(thin), select(isRing, age.oneMinus().mul(thin), age.oneMinus().sqrt().mul(bigger.mul(DROPLET).div(shown).sqrt()))));
       vAt.assign(select(isCrown, vec2(c.y, 0.0), c.xy));
       //x which part; y and z the way to us along the ground, for the ripple
       vPart.assign(vec4(part, towards.x.negate(), towards.z.negate(), 0.0));
@@ -240,7 +264,8 @@ export class FallingRenderer {
       alpha.mulAssign(vLook.a);
       return vec4(color.mul(alpha), alpha);
     })();
-    const splashes = createMesh(splashGeometry, splashMaterial);
+    const splashes = new THREE.Group();
+    splashShapes.forEach(shape => { splashes.add(createMesh(shape, splashMaterial)); });
     Object.assign(this, {falling, splashes, shelter});
 
     const wind = new THREE.Vector3(), velocity = new THREE.Vector3(), lean = new THREE.Vector2();
@@ -249,6 +274,8 @@ export class FallingRenderer {
       travel.addScaledVector(velocity, seconds);
       travel.set(wrap(travel.x, BOX * WIDER), wrap(travel.y, HIGH * WIDER * WRAP), wrap(travel.z, BOX * WIDER));
     };
+    const standing = around.standOn(shelter.landing), gust = new THREE.Vector3(), moved = new THREE.Vector2();
+    let clock = 0.0;
     let inScene = false, last = 0.0;
     this.tick = function(t){
       const seconds = Math.min(Math.max(t - last, 0.0) * 0.001, 0.1);
@@ -267,8 +294,25 @@ export class FallingRenderer {
       //Snow leans far more than rain. One map serves both, slanted for whichever there is more of.
       lean.set(wind.x, wind.z).divideScalar(around.ice.value > 0.5 ? SNOW_SPEED : speed);
       shelter.tick(t, lean);
+      //Gusts come and go, and swing round. Never the same twice in a few minutes.
+      clock = (clock + seconds) % 10000.0;
+      const blows = settings.wind.length(), extra = Math.min(Math.max(settings.gust - blows, GUSTY * blows), 16.0) * NEAR_GROUND;
+      const rises = Math.sin(clock * 0.61) * 0.5 + Math.sin(clock * 1.37 + 1.0) * 0.3 + Math.sin(clock * 2.9 + 4.0) * 0.2;
+      const swings = Math.sin(clock * 0.43 + 2.0) * 0.5 + Math.sin(clock * 1.13) * 0.3 + Math.sin(clock * 2.3 + 5.0) * 0.2;
+      if(blows > 0.01){
+        gust.copy(wind).normalize();
+        gust.set(gust.x * rises - gust.z * swings, 0.0, gust.z * rises + gust.x * swings).multiplyScalar(extra);
+      }
+      else gust.set(0.0, 0.0, 0.0);
+      wind.add(gust);
+      U.eddy.value = Math.min((blows * NEAR_GROUND + extra) * EDDY_SHARE, MOST_EDDY);
+      U.turns.value.set((U.turns.value.x + seconds * EDDIES[0][3]) % (4.0 * Math.PI), (U.turns.value.y + seconds * EDDIES[1][3]) % (4.0 * Math.PI));
+      standing(skyDirector.globalCameraPosition, moved.set(wind.x * seconds, wind.z * seconds));
+      const share = Math.sqrt(Math.min(around.most / (around.ice.value > 0.0 ? ALL_SNOW : ALL_RAIN), 1.0));
+      geometry.instanceCount = Math.max(Math.ceil(COUNT * share), 1);
+      splashShapes.forEach(shape => { shape.instanceCount = Math.max(Math.ceil(SPLASHES / 2 * share), 1); });
       velocity.copy(wind).setY(-speed);
-      U.rainWay.value.copy(velocity).normalize();
+      U.rainFall.value.copy(velocity);
       U.streak.value = 0.5 * STREAK_SECONDS * velocity.length();
       move(U.rain.value, seconds);
       velocity.copy(wind).setY(-SNOW_SPEED);

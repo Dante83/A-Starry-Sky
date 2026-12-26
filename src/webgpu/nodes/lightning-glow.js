@@ -3,8 +3,6 @@
 //strikes, and then it costs next to nothing.
 //
 //  glow.on(cloud, direction, jitter)    on the clouds seen this way
-//  glow.haze(direction)                 in the air round it, to add to what is seen this way. All of the bolt
-//                                       as one light: the glow that hugs each fork is drawn with the bolt
 //  glow.onRain(direction)               on drops this way from the camera, which pass light on mostly forwards
 import * as THREE from 'three/webgpu';
 import {If, Loop, float, mix, renderGroup, smoothstep, uniform, uniformArray, vec3} from 'three/tsl';
@@ -16,10 +14,11 @@ export const PATH = 8;
 //round, and the source's own size
 const REACH = 2200.0, HIDES = 0.012, SOURCE = [450.0, 1100.0];
 //Steps in front of the strike's neighbourhood, and in it, which is this many meters to each side
-const BEFORE = 4, WITHIN = 24, NEIGHBOURHOOD = 3000.0;
+const BEFORE = 3, WITHIN = 13, NEIGHBOURHOOD = 3000.0;
 const BRIGHTNESS = 0.03;
-//How wide the light it leaves in the hazy air is, in radians and meters, and how strong; and the same for the rain
-const HAZE = [0.03, 200.0, 0.03], RAIN = [0.3, 0.0, 0.6];
+//How wide the light it leaves on the rain is, in radians and meters, and how strong. For the air see
+//passes/lightning-glare.js
+const RAIN = [0.3, 0.0, 0.6];
 
 export function lightningGlow(skyDirector){
   if(glows.has(skyDirector)) return glows.get(skyDirector);
@@ -44,7 +43,6 @@ export function lightningGlow(skyDirector){
     });
     return glow.air.mul(total);
   };
-  glow.haze = direction => halo(direction, HAZE);
   glow.onRain = direction => halo(direction, RAIN);
   //On the cloud seen this way: a short march through the cloud itself, so that its folds show from inside and
   //what is nearer than the strike stands dark in front of it. Premultiplied. jitter 0 .. 1.

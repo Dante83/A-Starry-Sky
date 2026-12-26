@@ -43,8 +43,8 @@ export class AtmosphereRenderer {
       if(data.skyCloud.cloudsEnabled){
         const cloud = S.cloudMap(direction).toVar();
         const glow = lightningGlow(skyDirector), around = rainAround(skyDirector);
-        const flash = glow.on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r).toVar(), haze = glow.haze(direction).toVar();
-        const weather = light => around.behindSky(light.add(flash), direction.y).add(haze);
+        const flash = glow.on(cloud, direction, blueNoiseAt(T.blueNoise, U.blueNoiseOffset).r).toVar();
+        const weather = light => around.behindSky(light.add(flash), direction.y);
         sky.assign(weather(sky.mul(cloud.a.oneMinus()).add(cloud.rgb)));
         //The moon brings the sky round it along, the sun only its own light
         onMoon = weather;
