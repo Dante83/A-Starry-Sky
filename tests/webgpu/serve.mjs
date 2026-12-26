@@ -23,6 +23,10 @@ const LAND = Array.from({length: 26}, function(_, i){
   return `<a-cone position="${far * Math.cos(angle)} ${size * 0.3} ${far * Math.sin(angle)}" radius-bottom="${size * 1.8}" radius-top="${size * 0.35}" height="${size * 0.65}" color="#4d5a3a"></a-cone>`;
 }).join('');
 
+//s.posts: stones and posts close by, on land that shows their shadows.
+const POSTS = '<a-plane shadow="cast: false" position="0 0.05 0" rotation="-90 0 0" width="600" height="600" color="#5a5648"></a-plane>' + Array.from({length: 14}, (_, i) =>
+  `<a-box shadow position="${-26 + (i * 23) % 52} ${1 + i % 3} ${-8 - (i * 37) % 45}" width="${0.6 + i % 3}" height="${2 + 2 * (i % 3)}" depth="${0.6 + (i * 7) % 3}" color="#8a8378"></a-box>`).join('');
+
 function page(build, name, query){
   const s = {...scenes[name], ...JSON.parse(query.get('extra') || '{}')};
   const seed = `<script>
@@ -46,6 +50,7 @@ function page(build, name, query){
       <a-entity camera="fov: ${s.fov ?? 80}; far: 10000" position="0 ${s.height ?? 1.6} 0"></a-entity>
       ${query.has('ground') ? '<a-plane rotation="-90 0 0" width="8000" height="8000" color="#a08060"></a-plane><a-sphere position="0 2 -8" radius="1.5" color="#ddd"></a-sphere><a-box position="60 30 -400" width="60" height="60" depth="60" color="#777"></a-box>' : ''}
       ${s.arch !== undefined ? `<a-entity position="0 0 ${s.arch}"><a-box class="roof" position="0 3.7 0" width="7" height="0.6" depth="5" color="#8a8378"${s.glass ? ' material="transparent: true; opacity: 0.3; depthWrite: false"' : ''}></a-box><a-box position="-3 1.7 0" width="1" height="3.4" depth="5" color="#8a8378"></a-box><a-box position="3 1.7 0" width="1" height="3.4" depth="5" color="#8a8378"></a-box></a-entity><a-box position="6 0.5 -5" width="1.5" height="1" depth="1.5" color="#735"></a-box><a-plane position="0 0.02 0" rotation="-90 0 0" width="60" height="60" color="#77706a"></a-plane>` : ''}
+      ${s.posts ? POSTS : ''}
       ${s.land ? '<a-plane rotation="-90 0 0" width="9600" height="9600" color="#35505c"></a-plane>' + LAND : ''}
     </a-scene></body></html>`;
 }

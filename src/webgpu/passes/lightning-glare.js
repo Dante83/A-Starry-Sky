@@ -23,7 +23,7 @@ const IN_EYE = 0.45;
 //Places along each piece where land may hide it
 const LOOKS = 3;
 //Meters at which it is as bright as that, and how much brighter near ones may be
-const FROM = 2500.0, MOST = 2.5;
+const FROM = 2500.0, MOST = 4.0;
 
 export class LightningGlare {
   constructor(skyDirector, hidden){
